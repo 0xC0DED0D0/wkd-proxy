@@ -15,6 +15,11 @@ from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
   timezone) and network details (`network`: ASN, organization, colo,
   HTTP protocol, TLS version). IP addresses are not logged.
 
+### Removed
+
+- The README section about connecting the repository to an existing
+  Worker was removed.
+
 ### Upgrade
 
 - If `LOG_LOOKUPS` is already `true`, upgrading starts logging the new

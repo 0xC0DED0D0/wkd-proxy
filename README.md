@@ -135,7 +135,8 @@ dashboard (**Workers & Pages** > your Worker > **Settings** > **Variables
 and Secrets**).
 
 `wrangler.jsonc` sets `keep_vars: true`, so deploying from this repository
-keeps the values you set there. The same repository can be deployed to
+keeps the values you set there. It has no routes, so routes set in the
+dashboard survive deploys too. The same repository can be deployed to
 several Cloudflare accounts, each with its own domains.
 
 ## Setup
@@ -144,13 +145,16 @@ You need a Cloudflare account with your domain as an active zone, and the
 addresses on that domain hosted at Proton Mail.
 
 1. **Deploy the Worker.** Use the Deploy to Cloudflare button at the top of
-   this README, connect this repository to a new Worker with Workers Builds
-   (see below), or clone it and run:
+   this README, connect this repository to a new Worker with Workers Builds,
+   or clone it and run:
 
    ```sh
    npm ci
    npx wrangler deploy
    ```
+
+   With Workers Builds, no build command is needed and the default deploy
+   command `npx wrangler deploy` is right.
 
    The Worker must be called `wkd-proxy`, the `name` in `wrangler.jsonc`.
    On the button's setup page, keep the name `wkd-proxy`.
@@ -195,30 +199,6 @@ gpg-wks-client --print-wkd-url alice@example.com
 # The armored key.
 curl https://openpgpkey.example.com/alice.asc
 ```
-
-## Connecting this repository to an existing Worker
-
-If the Worker already runs (for example, created in the dashboard), you can
-connect it to this repository without recreating it:
-
-1. **Compare the running code first.** The first build replaces the deployed
-   code with `src/index.js` from this repository. Open the Worker's code in the
-   dashboard and check that it matches, or that you are happy to replace it.
-2. Go to **Workers & Pages** > your Worker > **Settings** > **Builds** >
-   **Connect**, pick the repository and set the production branch. No build
-   command is needed; the default deploy command `npx wrangler deploy` is
-   right.
-
-   The Worker name in the dashboard must match `name` in `wrangler.jsonc`,
-   or the build fails.
-3. Connecting alone does not build or deploy anything. The next push to the
-   production branch does.
-4. If you do not want builds for other branches and pull requests, turn off
-   builds for non-production branches in the same **Builds** settings.
-
-Routes, `DOMAINS` and optional `LOG_LOOKUPS` set in the dashboard survive
-deploys from this repository, because `wrangler.jsonc` has no routes and
-sets `keep_vars`.
 
 ## Logs and traces
 
