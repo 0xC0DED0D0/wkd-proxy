@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.4.0] - 2026-12-23
+
+### Added
+
+- When `LOG_LOOKUPS` is `true`, each lookup line also includes
+  `user_agent`, approximate location (`geo`: country, region, city,
+  timezone) and network details (`network`: ASN, organization, colo,
+  HTTP protocol, TLS version). IP addresses are not logged.
+
+### Removed
+
+- The README section about connecting the repository to an existing
+  Worker was removed.
+
+### Upgrade
+
+- If `LOG_LOOKUPS` is already `true`, upgrading starts logging the new
+  fields. Turn it off first if you do not want that. Everyone else needs
+  no action.
+
 ## [1.3.2] - 2026-12-23
 
 ### Fixed

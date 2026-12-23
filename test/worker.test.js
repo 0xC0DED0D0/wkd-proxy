@@ -929,7 +929,7 @@ test("policy, 405, unlisted domains and invalid paths write no lookup line", asy
 	}
 });
 
-test("lookup logs never contain IP, User-Agent or request headers", async () => {
+test("lookup logs never contain IP addresses or request URLs", async () => {
 	const headers = {
 		"cf-connecting-ip": "203.0.113.9",
 		"x-real-ip": "198.51.100.7",
@@ -940,9 +940,10 @@ test("lookup logs never contain IP, User-Agent or request headers", async () => 
 	upstream = () => new Response("error", { status: 500 });
 	await worker.fetch(req(`${WKD}?l=Joe.Doe`, "GET", headers), LOG_ENV);
 	const text = outText();
-	for (const secret of ["203.0.113.9", "198.51.100.7", "LookupProbe/1.0", "cf-connecting-ip", "x-real-ip", "user-agent"]) {
+	for (const secret of ["203.0.113.9", "198.51.100.7", "cf-connecting-ip", "x-real-ip"]) {
 		assert.equal(text.includes(secret), false, secret);
 	}
+	assert.equal(text.includes("LookupProbe/1.0"), true);
 	assert.equal(text.includes("https://"), false);
 });
 
@@ -977,6 +978,250 @@ test("LOG_LOOKUPS on and off leave responses and upstream URLs unchanged", async
 			assert.equal(logs.length, offLogs);
 		}
 	}
+});
+
+const FULL_CF = {
+	country: "SE",
+	region: "Stockholm",
+	city: "Stockholm",
+	timezone: "Europe/Stockholm",
+	asn: 64496,
+	asOrganization: "Example Network",
+	colo: "ARN",
+	httpProtocol: "HTTP/2",
+	tlsVersion: "TLSv1.3",
+	postalCode: "11122",
+	latitude: "59.32930",
+	longitude: "18.06860",
+	tlsCipher: "AEAD-AES128-GCM-SHA256",
+	continent: "EU",
+};
+
+const FULL_META_HEADERS = {
+	"user-agent": "ExampleMail/1.0",
+	"cf-connecting-ip": "203.0.113.9",
+	"cf-connecting-ipv6": "2001:db8::9",
+	"true-client-ip": "198.51.100.7",
+	"x-forwarded-for": "192.0.2.8",
+	"x-real-ip": "192.0.2.9",
+	forwarded: "for=192.0.2.10",
+	referer: "https://mail.example.net/inbox",
+	origin: "https://mail.example.net",
+	"accept-language": "sv-SE,sv;q=0.9",
+	cookie: "session=secret-cookie",
+	authorization: "Bearer secret-token",
+};
+
+function withCf(request, cf) {
+	Object.defineProperty(request, "cf", { value: cf, configurable: true });
+	return request;
+}
+
+function expectedMeta(line) {
+	return {
+		...line,
+		user_agent: "ExampleMail/1.0",
+		geo: {
+			country: "SE",
+			region: "Stockholm",
+			city: "Stockholm",
+			timezone: "Europe/Stockholm",
+		},
+		network: {
+			asn: 64496,
+			as_organization: "Example Network",
+			colo: "ARN",
+			http_protocol: "HTTP/2",
+			tls_version: "TLSv1.3",
+		},
+	};
+}
+
+function assertNoNeverLog(text) {
+	for (const secret of [
+		"203.0.113.9", "2001:db8::9", "198.51.100.7", "192.0.2.8", "192.0.2.9",
+		"192.0.2.10", "11122", "59.32930", "18.06860",
+		"https://mail.example.net/inbox", "https://mail.example.net",
+		"sv-SE,sv;q=0.9", "session=secret-cookie", "Bearer secret-token",
+		"AEAD-AES128-GCM-SHA256", "cf-connecting-ip", "true-client-ip",
+		"x-forwarded-for", "authorization", "cookie",
+	]) {
+		assert.equal(text.includes(secret), false, secret);
+	}
+}
+
+test("WKD and .asc lookup lines include the metadata allowlist", async () => {
+	let res = await worker.fetch(
+		withCf(req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS), FULL_CF),
+		LOG_ENV
+	);
+	assert.equal(res.status, 200);
+	assert.deepEqual(lookupLines(), [expectedMeta(lookupObject({
+		route: "wkd",
+		address: "Joe.Doe@example.org",
+		domain: "example.org",
+		status: 200,
+	}))]);
+	assert.deepEqual(Object.keys(lookupLines()[0]), [
+		"level", "message", "event", "route", "address", "domain", "status",
+		"user_agent", "geo", "network",
+	]);
+	assert.equal(typeof lookupLines()[0].network.asn, "number");
+	assertNoNeverLog(JSON.stringify(lookupLines()[0]));
+
+	outs = [];
+	res = await worker.fetch(
+		withCf(req("https://openpgpkey.example.org/joe.asc", "GET", FULL_META_HEADERS), FULL_CF),
+		LOG_ENV
+	);
+	assert.equal(res.status, 200);
+	assert.deepEqual(lookupLines(), [expectedMeta(lookupObject({
+		route: "asc",
+		address: "joe@example.org",
+		domain: "example.org",
+		status: 200,
+	}))]);
+	assertNoNeverLog(JSON.stringify(lookupLines()[0]));
+});
+
+test("lookup metadata omits missing cf fields and headers", async () => {
+	const res = await worker.fetch(
+		withCf(req(`${WKD}?l=Joe.Doe`, "GET", { "user-agent": "ExampleMail/1.0" }), {
+			country: "SE",
+			city: "",
+			asn: 64496,
+			colo: "ARN",
+		}),
+		LOG_ENV
+	);
+	assert.equal(res.status, 200);
+	assert.deepEqual(lookupLines()[0], {
+		...lookupObject({
+			route: "wkd",
+			address: "Joe.Doe@example.org",
+			domain: "example.org",
+			status: 200,
+		}),
+		user_agent: "ExampleMail/1.0",
+		geo: { country: "SE" },
+		network: { asn: 64496, colo: "ARN" },
+	});
+});
+
+test("lookup metadata is omitted when request.cf is undefined", async () => {
+	const res = await worker.fetch(req(`${WKD}?l=Joe.Doe`), LOG_ENV);
+	assert.equal(res.status, 200);
+	assert.deepEqual(lookupLines(), [lookupObject({
+		route: "wkd",
+		address: "Joe.Doe@example.org",
+		domain: "example.org",
+		status: 200,
+	})]);
+	assert.equal(lookupLines()[0].geo, undefined);
+	assert.equal(lookupLines()[0].network, undefined);
+	assert.equal(lookupLines()[0].user_agent, undefined);
+});
+
+test("user_agent is capped at 512 characters", async () => {
+	const ua = "A".repeat(600);
+	await worker.fetch(req(`${WKD}?l=Joe.Doe`, "GET", { "user-agent": ua }), LOG_ENV);
+	assert.equal(lookupLines()[0].user_agent, "A".repeat(512));
+	assert.equal(lookupLines()[0].user_agent.length, 512);
+});
+
+test("never-log request data does not appear when lookup logging is on", async () => {
+	await worker.fetch(
+		withCf(req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS), FULL_CF),
+		LOG_ENV
+	);
+	assertNoNeverLog(outText());
+});
+
+test("lookup metadata is not read or logged when LOG_LOOKUPS is off", async () => {
+	const request = req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS);
+	Object.defineProperty(request, "cf", {
+		configurable: true,
+		get() { throw new Error("cf should not be read"); },
+	});
+	request.headers.get = () => { throw new Error("headers should not be read"); };
+	const res = await worker.fetch(request, ENV);
+	assert.equal(res.status, 200);
+	assert.equal(outs.length, 0);
+	assert.equal(printed.length, 0);
+	assert.equal(outText().includes("ExampleMail/1.0"), false);
+	assertNoNeverLog(outText());
+});
+
+test("lookup metadata never reaches the upstream fetch", async () => {
+	await worker.fetch(
+		withCf(req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS), FULL_CF),
+		LOG_ENV
+	);
+	await worker.fetch(
+		withCf(req("https://openpgpkey.example.org/joe.asc", "GET", FULL_META_HEADERS), FULL_CF),
+		LOG_ENV
+	);
+	assert.equal(calls.length, 2);
+	for (const c of calls) {
+		assert.deepEqual(c.init.headers, { Accept: "application/octet-stream" });
+		assert.equal(JSON.stringify(c.init).includes("ExampleMail/1.0"), false);
+		assert.equal(JSON.stringify(c.init).includes("203.0.113.9"), false);
+		assert.equal(JSON.stringify(c.init).includes("Example Network"), false);
+	}
+});
+
+test("responses stay the same with lookup metadata on and off", async () => {
+	const make = () => withCf(
+		req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS),
+		FULL_CF
+	);
+	const off = await snapshot(await worker.fetch(make(), ENV));
+	assert.equal(outs.length, 0);
+	const on = await snapshot(await worker.fetch(make(), LOG_ENV));
+	assert.deepEqual(on, off);
+	assert.equal(on.status, 200);
+	assert.equal(lookupLines().length, 1);
+});
+
+test("responses stay the same when reading cf or headers throws", async () => {
+	const make = () => {
+		const request = req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS);
+		Object.defineProperty(request, "cf", {
+			configurable: true,
+			get() { throw new Error("cf failed"); },
+		});
+		const headers = request.headers;
+		request.headers.get = () => { throw new Error("headers failed"); };
+		void headers;
+		return request;
+	};
+	const off = await snapshot(await worker.fetch(make(), ENV));
+	assert.equal(outs.length, 0);
+	const on = await snapshot(await worker.fetch(make(), LOG_ENV));
+	assert.deepEqual(on, off);
+	assert.equal(on.status, 200);
+});
+
+test("502 lookup info lines include metadata and error lines do not", async () => {
+	upstream = () => new Response("error", { status: 500 });
+	assertBadGateway(await worker.fetch(
+		withCf(req(`${WKD}?l=Joe.Doe`, "GET", FULL_META_HEADERS), FULL_CF),
+		LOG_ENV
+	));
+	assert.equal(logs.length, 1);
+	assert.deepEqual(lookupLines(), [expectedMeta(lookupObject({
+		route: "wkd",
+		address: "Joe.Doe@example.org",
+		domain: "example.org",
+		status: 502,
+	}))]);
+	assertNoNeverLog(JSON.stringify(lookupLines()[0]));
+	const errorText = logText();
+	assert.equal(errorText.includes("ExampleMail/1.0"), false);
+	assert.equal(errorText.includes("Stockholm"), false);
+	assert.equal(errorText.includes("Example Network"), false);
+	assertNoNeverLog(errorText);
+	assertNoSecrets(errorText);
 });
 
 const LEAK_HEADERS = [
