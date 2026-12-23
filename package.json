@@ -1,6 +1,6 @@
 {
 	"name": "wkd-proxy",
-	"version": "1.1.1",
+	"version": "1.1.2",
 	"private": true,
 	"description": "Cloudflare Worker that proxies Web Key Directory (WKD) requests for custom domains to Proton Mail.",
 	"license": "CC0-1.0",

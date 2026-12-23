@@ -5,6 +5,7 @@ const CF_CACHE = {
 	cacheEverything: true,
 	cacheTtlByStatus: { "200-299": 3600, 404: 300, 429: -1, "500-599": -1 },
 };
+const UPSTREAM_TIMEOUT_MS = 10_000;
 // RFC 5322 dot-atom: atext runs separated by single dots.
 const DOT_ATOM = /^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*$/;
 
@@ -43,23 +44,41 @@ export default {
 		}
 		if (!domain || !DOMAINS.includes(domain)) return notFound();
 
-		const upstream = new URL(
-			`/.well-known/openpgpkey/${domain}/${rest}${url.search}`,
-			"https://api.protonmail.ch"
-		);
+		rest = rest.toLowerCase();
+		let search = "";
+		if (rest.startsWith("hu/")) {
+			// Keep l raw: searchParams would turn a literal + into a space.
+			const l = url.search.match(/[?&](l=[^&]*)/)?.[1];
+			if (l) search = `?${l}`;
+		}
+		const upstream = `https://api.protonmail.ch/.well-known/openpgpkey/${domain}/${rest}${search}`;
 		let resp;
 		try {
+			// On the WKD paths the timeout can also cut off a body that is
+			// already streaming, which then cannot become a 502.
 			resp = await fetch(upstream, {
 				method: request.method,
 				headers: { Accept: "application/octet-stream" },
 				cf: CF_CACHE,
+				signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
 			});
-		} catch {
-			return badGateway(request.method);
+		} catch (err) {
+			return badGateway(request.method, fetchFailure(err), safeError(err));
 		}
-		if (resp.status >= 500) return badGateway(request.method);
+		if (resp.status >= 500) {
+			return badGateway(request.method, "unexpected upstream status", resp.status);
+		}
 		const out = new Response(resp.body, resp);
 		out.headers.set("Access-Control-Allow-Origin", "*");
+		if (resp.status >= 200 && resp.status < 300) {
+			out.headers.set("Cache-Control", "public, max-age=3600");
+			out.headers.delete("Expires");
+			out.headers.delete("Pragma");
+		} else if (resp.status === 404) {
+			out.headers.set("Cache-Control", "public, max-age=300");
+			out.headers.delete("Expires");
+			out.headers.delete("Pragma");
+		}
 		return out;
 	},
 };
@@ -72,11 +91,30 @@ function keyNotFound() {
 	return new Response("Key not found\n", { status: 404, headers: CORS });
 }
 
-function badGateway(method) {
+function badGateway(method, reason, detail) {
+	if (detail === undefined) console.error(reason);
+	else console.error(reason, detail);
 	return new Response(method === "HEAD" ? null : "Bad gateway\n", {
 		status: 502,
 		headers: { ...CORS, "Cache-Control": "no-store" },
 	});
+}
+
+function fetchFailure(err) {
+	return err?.name === "TimeoutError" || err?.name === "AbortError"
+		? "upstream timeout"
+		: "upstream fetch failed";
+}
+
+function safeError(err) {
+	const name = err?.name ?? "Error";
+	const message = String(err?.message ?? err).replace(/https?:\/\/\S+/gi, "[url]");
+	return `${name}: ${message}`;
+}
+
+function isPublicKey(bytes) {
+	const b = bytes[0];
+	return (b & 0x80) !== 0 && (((b & 0x40) ? b & 0x3f : (b >> 2) & 0x0f) === 6);
 }
 
 // Path segment is percent-decoded exactly once as UTF-8. "/" is allowed only as %2F.
@@ -105,19 +143,26 @@ async function armoredKey(local, domain, method) {
 		resp = await fetch(upstream, {
 			headers: { Accept: "application/octet-stream" },
 			cf: CF_CACHE,
+			signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
 		});
-	} catch {
-		return badGateway(method);
+	} catch (err) {
+		return badGateway(method, fetchFailure(err), safeError(err));
 	}
-	if (resp.status >= 500 || resp.status === 429) return badGateway(method);
-	if (!resp.ok) return keyNotFound();
+	if (resp.status === 404) return keyNotFound();
+	if (resp.status < 200 || resp.status >= 300) {
+		return badGateway(method, "unexpected upstream status", resp.status);
+	}
 	let bytes;
 	try {
 		bytes = new Uint8Array(await resp.arrayBuffer());
-	} catch {
-		return badGateway(method);
+	} catch (err) {
+		const reason = err?.name === "TimeoutError" || err?.name === "AbortError"
+			? "upstream timeout"
+			: "failed body read";
+		return badGateway(method, reason, safeError(err));
 	}
 	if (bytes.length === 0) return keyNotFound();
+	if (!isPublicKey(bytes)) return badGateway(method, "response is not a public key");
 	const text = armor(bytes);
 	return new Response(method === "HEAD" ? null : text, {
 		headers: {
