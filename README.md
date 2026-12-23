@@ -122,7 +122,9 @@ DOMAINS = example.com, example.co.uk
 
 `LOG_LOOKUPS` is optional. Only the value `true` (spaces trimmed, case
 ignored) turns lookup logging on. Missing, empty or any other value leaves
-it off. See [Logs and traces](#logs-and-traces).
+it off. When it is on, each lookup line also includes User-Agent,
+approximate location, network and protocol. The Worker does not log IP
+addresses. See [Logs and traces](#logs-and-traces).
 
 ```text
 LOG_LOOKUPS = true
@@ -157,7 +159,8 @@ addresses on that domain hosted at Proton Mail.
 
 2. **Set `DOMAINS`** in **Settings** > **Variables and Secrets**, for example
    `example.com`. Optionally set `LOG_LOOKUPS` to `true` if you want lookup
-   lines. Leave it unset to keep lookup logging off.
+   lines. Leave it unset to keep lookup logging off. Those lines are not
+   anonymous. See [Logs and traces](#logs-and-traces).
 
 3. **Add DNS for the advanced method.** In the zone's **DNS** settings, add a
    proxied (orange cloud) record for `openpgpkey.example.com`. Routes only
@@ -247,6 +250,17 @@ This stores the addresses people look up, so turn it on only when you need
 it. Set it to `false` or remove it to turn it off again. Later deploys from
 this repository keep the value.
 
+**Privacy.** The Worker does not log IP addresses, but the lines are not
+anonymous. They contain the email address that was looked up. Together
+with User-Agent, city and network they may sometimes point to a person.
+That can be personal data under laws such as the GDPR. The operator is
+responsible for how it is used. Cloudflare's Workers Logs docs list a
+maximum retention of 7 days.
+
+When a mail service or key server does the lookup, the location and
+network belong to that server, not the person. The location is
+approximate.
+
 ### What a lookup line contains
 
 ```json
@@ -257,7 +271,21 @@ this repository keep the value.
   "route": "wkd",
   "address": "alice@example.com",
   "domain": "example.com",
-  "status": 200
+  "status": 200,
+  "user_agent": "ExampleMail/1.0",
+  "geo": {
+    "country": "SE",
+    "region": "Stockholm",
+    "city": "Stockholm",
+    "timezone": "Europe/Stockholm"
+  },
+  "network": {
+    "asn": 64496,
+    "as_organization": "Example Network",
+    "colo": "ARN",
+    "http_protocol": "HTTP/2",
+    "tls_version": "TLSv1.3"
+  }
 }
 ```
 
@@ -271,6 +299,13 @@ this repository keep the value.
 | `hash` | The WKD hash, used instead of `address` when there is no usable address |
 | `domain` | The domain that was looked up |
 | `status` | The HTTP status the client got |
+| `user_agent` | The `User-Agent` header, cut to 512 characters |
+| `geo` | Approximate country, region, city and timezone |
+| `network` | ASN, network name, Cloudflare colo, HTTP protocol and TLS version |
+
+Missing values are left out. An empty `geo` or `network` group is left
+out too. The Worker never writes an IP address, postal code, latitude,
+longitude, Referer, Origin, Accept-Language, Cookie or Authorization.
 
 On a WKD lookup the address comes from the first `l` parameter. The Worker
 percent-decodes that value once as UTF-8 and keeps a literal `+` as plus.
@@ -278,8 +313,7 @@ On `.asc` the address is the decoded local part as written, plus `@` and
 the domain.
 
 The Worker does not check that `address` matches the hash, so a client can
-put any name in `l`. The object the Worker logs does not include the IP
-address, location, User-Agent, other headers, the request URL or the
+put any name in `l`. The Worker does not log the request URL or the
 upstream URL.
 
 The line has `hash` instead of `address` when `l` is:
@@ -321,20 +355,24 @@ addresses, hashes and URLs out of that text.
 
 ### What Cloudflare adds
 
-Cloudflare stores some request details next to every line:
+Cloudflare stores some request details next to every stored console line.
+That is separate from the fields the Worker writes.
 
-| Stored with the line | Not seen on stored lines |
+| Cloudflare stores by itself | The Worker adds when `LOG_LOOKUPS` is true |
 | --- | --- |
-| Request method | IP address |
-| URL and path, without the query string | Location |
-| Ray ID | User-Agent |
+| Request method | User-Agent |
+| URL and path, without the query string | Approximate location and network |
+| Ray ID | The address or hash that was looked up |
+
+Cloudflare did not add the IP address, location or User-Agent to the
+stored lookup lines checked with this repository's settings. The Worker
+still does not write the IP address.
 
 **This matters even when `LOG_LOOKUPS` is off.** An error line for
 `/alice.asc` is expected to reveal the name `alice` through the stored
 path, and an error line for a WKD lookup the hash. The `l` parameter is in
 the query string, so it is not stored this way.
 
-The table is based on lookup lines stored with this repository's settings.
 We have not seen a stored error line. Cloudflare's Issues docs say an
 occurrence includes invocation and request details.
 

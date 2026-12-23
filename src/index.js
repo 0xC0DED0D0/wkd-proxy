@@ -34,7 +34,7 @@ export default {
 			const local = ascLocalPart(url.pathname);
 			if (local === null) return notFound();
 			const res = await armoredKey(local, domain, request.method);
-			logLookup(env, {
+			logLookup(env, request, {
 				route: "asc",
 				address: `${local}@${domain}`,
 				domain,
@@ -75,16 +75,16 @@ export default {
 			});
 		} catch (err) {
 			const out = badGateway(request.method, fetchFailure(err), safeError(err));
-			logWkd(env, rest, url.search, domain, out.status);
+			logWkd(env, request, rest, url.search, domain, out.status);
 			return out;
 		}
 		if (resp.status >= 500) {
 			const out = badGateway(request.method, "unexpected upstream status", resp.status);
-			logWkd(env, rest, url.search, domain, out.status);
+			logWkd(env, request, rest, url.search, domain, out.status);
 			return out;
 		}
 		const out = wkdResponse(resp);
-		logWkd(env, rest, url.search, domain, out.status);
+		logWkd(env, request, rest, url.search, domain, out.status);
 		return out;
 	},
 };
@@ -141,7 +141,7 @@ function lookupsOn(env) {
 	return String(env.LOG_LOOKUPS ?? "").trim().toLowerCase() === "true";
 }
 
-function logLookup(env, fields) {
+function logLookup(env, request, fields) {
 	if (!lookupsOn(env)) return;
 	try {
 		const kind = fields.route === "asc" ? "ASC" : "WKD";
@@ -156,19 +156,45 @@ function logLookup(env, fields) {
 		else line.hash = fields.hash;
 		line.domain = fields.domain;
 		line.status = fields.status;
+		addLookupMeta(line, request);
 		console.info(line);
 	} catch {
 		// A log failure must not change the response.
 	}
 }
 
-function logWkd(env, rest, search, domain, status) {
+function logWkd(env, request, rest, search, domain, status) {
 	if (!rest.startsWith("hu/")) return;
 	const hash = rest.slice(3);
 	const address = wkdAddress(search, domain);
-	logLookup(env, address
+	logLookup(env, request, address
 		? { route: "wkd", address, domain, status }
 		: { route: "wkd", hash, domain, status });
+}
+
+// Allowlist only. Never read IP headers or dump cf.
+function addLookupMeta(line, request) {
+	const ua = request.headers.get("User-Agent");
+	if (ua) line.user_agent = ua.length > 512 ? ua.slice(0, 512) : ua;
+	const cf = request.cf;
+	if (!cf) return;
+	const geo = {};
+	putText(geo, "country", cf.country);
+	putText(geo, "region", cf.region);
+	putText(geo, "city", cf.city);
+	putText(geo, "timezone", cf.timezone);
+	if (Object.keys(geo).length) line.geo = geo;
+	const network = {};
+	if (typeof cf.asn === "number") network.asn = cf.asn;
+	putText(network, "as_organization", cf.asOrganization);
+	putText(network, "colo", cf.colo);
+	putText(network, "http_protocol", cf.httpProtocol);
+	putText(network, "tls_version", cf.tlsVersion);
+	if (Object.keys(network).length) line.network = network;
+}
+
+function putText(obj, key, value) {
+	if (value) obj[key] = value;
 }
 
 // Decode l for the log only. The upstream URL keeps the raw query value.
