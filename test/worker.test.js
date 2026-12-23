@@ -122,6 +122,7 @@ test("methods other than GET and HEAD return 405", async () => {
 	for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
 		const res = await worker.fetch(req("https://example.org/.well-known/openpgpkey/policy", method), ENV);
 		assert.equal(res.status, 405, method);
+		assert.equal(res.headers.get("Allow"), "GET, HEAD", method);
 	}
 	assert.equal(calls.length, 0);
 });
@@ -141,13 +142,32 @@ test("empty or missing DOMAINS returns 404 everywhere", async () => {
 	assert.equal(calls.length, 0);
 });
 
-test(".asc: WKD draft test vector and lowercased local part", async () => {
+test(".asc: WKD draft test vector hashes the lowercased local part", async () => {
 	const res = await worker.fetch(req("https://openpgpkey.example.org/Joe.Doe.asc"), ENV);
 	assert.equal(res.status, 200);
-	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/example.org/hu/${HASH}?l=joe.doe`);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/example.org/hu/${HASH}?l=Joe.Doe`);
 	assert.equal(res.headers.get("Content-Type"), "text/plain; charset=utf-8");
 	assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
 	assert.equal(res.headers.get("Cache-Control"), "public, max-age=3600");
+});
+
+test(".asc: mixed-case local part hashes lowercase and sends l unchanged", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/Joe.Doe.asc"), ENV);
+	assert.equal(res.status, 200);
+	const upstream = new URL(calls[0].url);
+	assert.equal(upstream.pathname, `/.well-known/openpgpkey/example.org/hu/${HASH}`);
+	assert.equal(upstream.searchParams.get("l"), "Joe.Doe");
+	assert.equal(upstream.search, "?l=Joe.Doe");
+});
+
+test(".asc: l is percent-encoded from the local part as written", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/Joe+Doe.asc"), ENV);
+	assert.equal(res.status, 200);
+	assert.equal(
+		calls[0].url,
+		"https://api.protonmail.ch/.well-known/openpgpkey/example.org/hu/n5nts8ng5epjfeu8njygcod9oq4x3ymx?l=Joe%2BDoe"
+	);
+	assert.equal(new URL(calls[0].url).searchParams.get("l"), "Joe+Doe");
 });
 
 test(".asc: valid armor with correct CRC-24", async () => {
@@ -182,6 +202,20 @@ test(".asc: long key is wrapped at 64 characters and round-trips", async () => {
 test(".asc: 404 when upstream has no key", async () => {
 	upstream = () => new Response("not found", { status: 404 });
 	const res = await worker.fetch(req("https://openpgpkey.example.org/nobody.asc"), ENV);
+	assert.equal(res.status, 404);
+	assert.equal(await res.text(), "Key not found\n");
+});
+
+test(".asc: empty 200 from upstream returns 404 Key not found", async () => {
+	upstream = () => new Response(null, { status: 200 });
+	const res = await worker.fetch(req("https://openpgpkey.example.org/nobody.asc"), ENV);
+	assert.equal(res.status, 404);
+	assert.equal(await res.text(), "Key not found\n");
+});
+
+test(".asc: HEAD with empty upstream body returns 404", async () => {
+	upstream = () => new Response(null, { status: 200 });
+	const res = await worker.fetch(req("https://openpgpkey.example.org/nobody.asc", "HEAD"), ENV);
 	assert.equal(res.status, 404);
 });
 
