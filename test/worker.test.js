@@ -123,6 +123,20 @@ test("methods other than GET and HEAD return 405", async () => {
 		const res = await worker.fetch(req("https://example.org/.well-known/openpgpkey/policy", method), ENV);
 		assert.equal(res.status, 405, method);
 		assert.equal(res.headers.get("Allow"), "GET, HEAD", method);
+		assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*", method);
+	}
+	assert.equal(calls.length, 0);
+});
+
+test("Worker-created 404 responses include CORS", async () => {
+	for (const url of [
+		"https://example.com/.well-known/openpgpkey/policy",
+		"https://example.org/",
+		"https://example.org/.well-known/openpgpkey/submission-address",
+	]) {
+		const res = await worker.fetch(req(url), ENV);
+		assert.equal(res.status, 404, url);
+		assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*", url);
 	}
 	assert.equal(calls.length, 0);
 });
@@ -204,6 +218,7 @@ test(".asc: 404 when upstream has no key", async () => {
 	const res = await worker.fetch(req("https://openpgpkey.example.org/nobody.asc"), ENV);
 	assert.equal(res.status, 404);
 	assert.equal(await res.text(), "Key not found\n");
+	assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
 });
 
 test(".asc: empty 200 from upstream returns 404 Key not found", async () => {
@@ -224,6 +239,148 @@ test(".asc: HEAD returns headers without a body", async () => {
 	assert.equal(res.status, 200);
 	assert.equal(res.headers.get("Content-Type"), "text/plain; charset=utf-8");
 	assert.equal(await res.text(), "");
+});
+
+const CF_CACHE = {
+	cacheEverything: true,
+	cacheTtlByStatus: { "200-299": 3600, 404: 300, 429: -1, "500-599": -1 },
+};
+
+function assertBadGateway(res) {
+	assert.equal(res.status, 502);
+	assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+	assert.equal(res.headers.get("Cache-Control"), "no-store");
+}
+
+test("cf cache options are sent on both upstream fetches", async () => {
+	await worker.fetch(req("https://example.org/.well-known/openpgpkey/policy"), ENV);
+	await worker.fetch(req("https://openpgpkey.example.org/joe.asc"), ENV);
+	assert.equal(calls.length, 2);
+	for (const c of calls) {
+		assert.deepEqual(c.init.cf, CF_CACHE);
+		assert.equal(c.init.cf.cacheTtl, undefined);
+	}
+});
+
+test("WKD: thrown fetch returns 502", async () => {
+	upstream = () => { throw new Error("network"); };
+	const res = await worker.fetch(req("https://example.org/.well-known/openpgpkey/policy"), ENV);
+	assertBadGateway(res);
+});
+
+test("WKD: upstream 500, 522 and 530 return 502", async () => {
+	for (const status of [500, 522, 530]) {
+		upstream = () => new Response("error", { status });
+		const res = await worker.fetch(req(`https://example.org/.well-known/openpgpkey/hu/${HASH}`), ENV);
+		assertBadGateway(res);
+	}
+});
+
+test("WKD: upstream 429 and 404 are passed through", async () => {
+	upstream = () => new Response("slow down", { status: 429 });
+	let res = await worker.fetch(req(`https://example.org/.well-known/openpgpkey/hu/${HASH}`), ENV);
+	assert.equal(res.status, 429);
+	assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+	upstream = () => new Response("not found", { status: 404 });
+	res = await worker.fetch(req(`https://example.org/.well-known/openpgpkey/hu/${HASH}`), ENV);
+	assert.equal(res.status, 404);
+	assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+});
+
+test(".asc: thrown fetch returns 502", async () => {
+	upstream = () => { throw new Error("network"); };
+	assertBadGateway(await worker.fetch(req("https://openpgpkey.example.org/joe.asc"), ENV));
+});
+
+test(".asc: failed body read returns 502", async () => {
+	upstream = () => ({
+		ok: true,
+		status: 200,
+		arrayBuffer: async () => { throw new Error("read failed"); },
+	});
+	assertBadGateway(await worker.fetch(req("https://openpgpkey.example.org/joe.asc"), ENV));
+});
+
+test(".asc: upstream 500, 522, 530 and 429 return 502", async () => {
+	for (const status of [500, 522, 530, 429]) {
+		upstream = () => new Response("error", { status });
+		assertBadGateway(await worker.fetch(req("https://openpgpkey.example.org/joe.asc"), ENV));
+	}
+});
+
+test(".asc: empty 200 still returns 404", async () => {
+	upstream = () => new Response(null, { status: 200 });
+	const res = await worker.fetch(req("https://openpgpkey.example.org/nobody.asc"), ENV);
+	assert.equal(res.status, 404);
+	assert.equal(await res.text(), "Key not found\n");
+	assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+});
+
+test(".asc: RFC 5322 atext, plus, and %2F are accepted", async () => {
+	const locals = ["a!b", "a#b", "a$b", "a%b", "a&b", "a'b", "a*b", "a+b", "a-b", "a/b", "a=b", "a?b", "a^b", "a_b", "a`b", "a{b", "a|b", "a}b", "a~b", "a.b"];
+	for (const local of locals) {
+		calls = [];
+		const path = "/" + encodeURIComponent(local) + ".asc";
+		const res = await worker.fetch(req("https://openpgpkey.example.org" + path), ENV);
+		assert.equal(res.status, 200, local);
+		assert.equal(new URL(calls[0].url).searchParams.get("l"), local, local);
+	}
+});
+
+test(".asc: percent-encoding is decoded once", async () => {
+	let res = await worker.fetch(req("https://openpgpkey.example.org/Joe%2EDoe.asc"), ENV);
+	assert.equal(res.status, 200);
+	assert.equal(new URL(calls[0].url).pathname.endsWith(`/hu/${HASH}`), true);
+	assert.equal(new URL(calls[0].url).searchParams.get("l"), "Joe.Doe");
+
+	calls = [];
+	res = await worker.fetch(req("https://openpgpkey.example.org/alice%252Fbob.asc"), ENV);
+	assert.equal(res.status, 200);
+	assert.equal(new URL(calls[0].url).searchParams.get("l"), "alice%2Fbob");
+});
+
+test(".asc: %2F is a slash in the local part", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/alice%2Fbob.asc"), ENV);
+	assert.equal(res.status, 200);
+	assert.equal(
+		new URL(calls[0].url).pathname,
+		"/.well-known/openpgpkey/example.org/hu/zz1ukgw58si4wmp6664yhhuxdmuaifqg"
+	);
+	assert.equal(new URL(calls[0].url).search, "?l=alice%2Fbob");
+});
+
+test(".asc: unencoded slash, invalid encoding, controls and whitespace return 404", async () => {
+	for (const url of [
+		"https://openpgpkey.example.org/alice/bob.asc",
+		"https://openpgpkey.example.org/%ZZ.asc",
+		"https://openpgpkey.example.org/%C3.asc",
+		"https://openpgpkey.example.org/%00.asc",
+		"https://openpgpkey.example.org/a%20b.asc",
+		"https://openpgpkey.example.org/a%09b.asc",
+		"https://openpgpkey.example.org/%22alice%22.asc",
+		"https://openpgpkey.example.org/alice@example.asc",
+	]) {
+		const res = await worker.fetch(req(url), ENV);
+		assert.equal(res.status, 404, url);
+		assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*", url);
+	}
+	assert.equal(calls.length, 0);
+});
+
+test(".asc: non-ASCII upper case is left unchanged in the hash", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/%C3%84.asc"), ENV);
+	assert.equal(res.status, 200);
+	const upstream = new URL(calls[0].url);
+	// SHA-1 of UTF-8 "Ä", not "ä" (toLowerCase would change non-ASCII).
+	assert.equal(upstream.pathname, "/.well-known/openpgpkey/example.org/hu/s9fme9jo7eezrmouord47paj9xhd37rm");
+	assert.equal(upstream.searchParams.get("l"), "Ä");
+	assert.notEqual(upstream.pathname.endsWith("1ax4rm5bwizbuh9i9nd81ypctu46pwe9"), true);
+});
+
+test(".asc: non-ASCII local part is accepted", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/caf%C3%A9.asc"), ENV);
+	assert.equal(res.status, 200);
+	assert.equal(new URL(calls[0].url).searchParams.get("l"), "café");
 });
 
 // Independent CRC-24 (RFC 9580, section 6.1) for checking the Worker's output.

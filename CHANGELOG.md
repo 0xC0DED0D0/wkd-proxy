@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.1.0] - 2026-12-23
+
+No action is needed when upgrading from 1.0.2.
+
+### Added
+
+- `observability.redact_query_string` in `wrangler.jsonc`, so `?l=` is not
+  stored in logs and traces next to the visitor IP address.
+- `Access-Control-Allow-Origin: *` on responses the Worker creates itself
+  (404, 405, 502 and "Key not found").
+- `.asc` accepts RFC 5322 `atext` plus `.`, and non-ASCII local parts.
+  The path segment is percent-decoded once as UTF-8.
+
+### Changed
+
+- Upstream failures return 502 with `Cache-Control: no-store` instead of
+  looking like a missing key: a thrown fetch, a failed `.asc` body read,
+  Proton status 500 or higher, and for `.asc` also HTTP 429.
+- The WKD hash lowercases only ASCII `A-Z`. Non-ASCII characters are left
+  unchanged, matching the WKD draft.
+- Successful upstream responses stay cached for 3600 seconds, 404 for 300
+  seconds, and 429 or 5xx are not cached (`cf.cacheTtlByStatus` with
+  `cacheEverything`).
+- `engines.node` is `>=22.19.0`, matching Wrangler 4.177.0.
+
 ## [1.0.2] - 2026-12-23
 
 ### Fixed

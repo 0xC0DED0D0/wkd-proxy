@@ -17,6 +17,8 @@
 	// Logs, traces and Issues. Set here so that every deploy uses the same
 	// settings instead of relying on what is chosen in the dashboard.
 	"observability": {
+		// Drop ?l=<local-part> from logged URLs so it is not stored next to the visitor IP.
+		"redact_query_string": true,
 		"logs": {
 			"enabled": true,
 			"head_sampling_rate": 1,
