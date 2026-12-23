@@ -1,33 +1,80 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
+All notable changes to the `wkd-proxy` Worker are documented in this file.
+
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
-## 1.0.0 - 2026-12-23
+## [1.0.0] - 2026-12-23
 
-First public release. The Worker code is unchanged from the version that has
-been running in production since 2026-12-14; only its indentation changed.
+First public release. The Worker code dates from 2026-11-25 and is unchanged
+apart from its indentation.
 
 ### Added
 
-- Proxy for the WKD advanced and direct methods (`hu/<hash>` and `policy`)
-  to Proton Mail at `api.protonmail.ch`, keeping the query string and adding
-  `Access-Control-Allow-Origin: *`.
-- `openpgpkey.<domain>/<local-part>.asc`, which returns the key as an
-  ASCII-armored block with a CRC-24 checksum, or 404 if there is no key.
-- `DOMAINS` environment variable listing the domains to serve; anything
-  else returns 404. Only `GET` and `HEAD` are allowed, other methods get 405.
-- `wrangler.jsonc` with `workers.dev` and preview URLs disabled and
-  `keep_vars` enabled, so routes and variables stay managed in the dashboard.
-- Unit tests (Node's built-in test runner), a lint script, `.editorconfig`
-  and documentation.
+- ASCII-armored public keys at `https://openpgpkey.<domain>/<local-part>.asc`,
+  e.g. for the `Encryption:` field in `security.txt`.
+  - Fetched from Proton's WKD and converted on request, so key changes are
+    picked up automatically (cached for up to 1 hour at each caching layer).
+  - Served as `text/plain`, with 64-character lines and a CRC-24 checksum
+    for compatibility with older GnuPG versions.
+  - Returns 404 if the key cannot be retrieved from Proton.
+- Built-in WKD hash calculation (SHA-1, z-base-32) for `.asc` lookups.
+- `wrangler.jsonc` with `workers_dev` and `preview_urls` off and `keep_vars` on.
+  Routes and variables stay in the Cloudflare dashboard.
+- Unit tests, a lint script, `.editorconfig` and documentation.
 
 ### Changed
 
 - Source indentation converted from two spaces to tabs.
 
-### Notes
+## [Draft 4] - 2026-11-25
 
-- A version of this Worker was in use by 2026-12-10, but its code and history
-  are not documented.
+### Added
+
+- WKD direct method: `https://<domain>/.well-known/openpgpkey/...`.
+  Requires the additional route `<domain>/.well-known/openpgpkey/*` and a
+  proxied DNS record for `<domain>`.
+
+### Changed
+
+- Upstream URLs are now rebuilt in the advanced format, with the domain in the
+  path, regardless of which method the client used.
+
+## [Draft 3] - 2026-11-25
+
+### Changed
+
+- The domain allowlist is now read from the `DOMAINS` environment variable
+  (comma-separated) instead of being hardcoded. Adding a domain no longer
+  requires a code change.
+- If `DOMAINS` is missing or empty, all GET and HEAD requests return 404.
+
+## [Draft 2] - 2026-11-25
+
+### Added
+
+- Hardcoded domain allowlist. The hostname must be `openpgpkey.<domain>` and
+  match the domain in the path.
+
+### Security
+
+- Only valid WKD paths (`hu/<32-character hash>` and `policy`) are forwarded.
+  Together with the allowlist, this prevents use as an open proxy for looking
+  up keys on other domains.
+
+## [Draft 1] - 2026-11-25
+
+### Added
+
+- Initial version: proxies WKD advanced method requests from
+  `openpgpkey.<domain>` to `api.protonmail.ch`, preserving the `?l=` query
+  parameter.
+- `Access-Control-Allow-Origin: *` header for web-based clients.
+- Upstream caching for 1 hour.
+
+### Security
+
+- Only GET and HEAD are accepted; other methods return 405.
+- Visitor headers, including IP address, are not forwarded to Proton.
