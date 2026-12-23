@@ -1,0 +1,20 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	// Must match the Worker name in the Cloudflare dashboard, or Workers Builds fails.
+	"name": "wkd-proxy",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-23",
+
+	// Never expose *.workers.dev, Version URLs or Preview URLs.
+	// The Worker is only reached through routes on your own zones.
+	"workers_dev": false,
+	"preview_urls": false,
+
+	// Keep the DOMAINS variable that is set in the dashboard. Without this,
+	// every deploy would delete it and all WKD requests would return 404.
+	"keep_vars": true
+
+	// Deliberately no "route", "routes", "account_id" or "vars": routes and
+	// variables are managed per account in the dashboard, so the same
+	// repository can be deployed to more than one Cloudflare account.
+}
