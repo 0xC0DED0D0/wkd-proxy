@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.1.1] - 2026-12-23
+
+### Changed
+
+- The `.asc` route accepts ASCII RFC 5322 dot-atom local parts only.
+
+### Removed
+
+- Non-ASCII `.asc` local parts. Those requests return 404 and are not sent
+  to Proton.
+
+### Fixed
+
+- Leading dots, trailing dots and consecutive dots in `.asc` local parts
+  return 404.
+
 ## [1.1.0] - 2026-12-23
 
 No action is needed when upgrading from 1.0.2.

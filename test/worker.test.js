@@ -367,20 +367,48 @@ test(".asc: unencoded slash, invalid encoding, controls and whitespace return 40
 	assert.equal(calls.length, 0);
 });
 
-test(".asc: non-ASCII upper case is left unchanged in the hash", async () => {
-	const res = await worker.fetch(req("https://openpgpkey.example.org/%C3%84.asc"), ENV);
-	assert.equal(res.status, 200);
-	const upstream = new URL(calls[0].url);
-	// SHA-1 of UTF-8 "Ä", not "ä" (toLowerCase would change non-ASCII).
-	assert.equal(upstream.pathname, "/.well-known/openpgpkey/example.org/hu/s9fme9jo7eezrmouord47paj9xhd37rm");
-	assert.equal(upstream.searchParams.get("l"), "Ä");
-	assert.notEqual(upstream.pathname.endsWith("1ax4rm5bwizbuh9i9nd81ypctu46pwe9"), true);
+test(".asc: non-ASCII, misplaced dots, controls and invalid bytes return 404", async () => {
+	for (const path of [
+		"/%C3%A5sa.asc",
+		"/%C3%84.asc",
+		"/%D0%B0.asc",
+		"/%F0%9F%98%80.asc",
+		"/.a.asc",
+		"/a..asc",
+		"/a..b.asc",
+		"/a%0A.asc",
+		"/%00a.asc",
+		"/a%20b.asc",
+		"/%FF.asc",
+	]) {
+		const res = await worker.fetch(req("https://openpgpkey.example.org" + path), ENV);
+		assert.equal(res.status, 404, path);
+		assert.equal(await res.text(), "Not found", path);
+		assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*", path);
+	}
+	assert.equal(calls.length, 0);
 });
 
-test(".asc: non-ASCII local part is accepted", async () => {
-	const res = await worker.fetch(req("https://openpgpkey.example.org/caf%C3%A9.asc"), ENV);
-	assert.equal(res.status, 200);
-	assert.equal(new URL(calls[0].url).searchParams.get("l"), "café");
+test(".asc: dot-atom, plus, %2F, atext and mixed case are accepted", async () => {
+	const locals = [
+		"a.b", "a+b", "a/b",
+		"a!b", "a#b", "a$b", "a%b", "a&b", "a'b", "a*b", "a-b", "a=b", "a?b",
+		"a^b", "a_b", "a`b", "a{b", "a|b", "a}b", "a~b",
+		"Joe.Doe",
+	];
+	for (const local of locals) {
+		calls = [];
+		const path = "/" + encodeURIComponent(local) + ".asc";
+		const res = await worker.fetch(req("https://openpgpkey.example.org" + path), ENV);
+		assert.equal(res.status, 200, local);
+		assert.equal(calls.length, 1, local);
+		assert.equal(new URL(calls[0].url).searchParams.get("l"), local, local);
+	}
+	calls = [];
+	const mixed = await worker.fetch(req("https://openpgpkey.example.org/Joe.Doe.asc"), ENV);
+	assert.equal(mixed.status, 200);
+	assert.equal(new URL(calls[0].url).pathname, `/.well-known/openpgpkey/example.org/hu/${HASH}`);
+	assert.equal(new URL(calls[0].url).searchParams.get("l"), "Joe.Doe");
 });
 
 // Independent CRC-24 (RFC 9580, section 6.1) for checking the Worker's output.
