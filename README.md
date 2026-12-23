@@ -134,6 +134,14 @@ connect it to this repository without recreating it:
 Routes and `DOMAINS` set in the dashboard survive deploys from this
 repository, because `wrangler.jsonc` has no routes and sets `keep_vars`.
 
+## Logs and traces
+
+`wrangler.jsonc` turns on Workers Logs, traces and Issues for all requests.
+The logs contain request URLs, and here those can include the local part of
+the address that someone looks up. Change the `observability` block if you
+want less logging; settings changed only in the dashboard are replaced at the
+next deploy.
+
 ## Development
 
 ```sh

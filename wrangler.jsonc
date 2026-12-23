@@ -12,7 +12,26 @@
 
 	// Keep the DOMAINS variable that is set in the dashboard. Without this,
 	// every deploy would delete it and all WKD requests would return 404.
-	"keep_vars": true
+	"keep_vars": true,
+
+	// Logs, traces and Issues. Set here so that every deploy uses the same
+	// settings instead of relying on what is chosen in the dashboard.
+	"observability": {
+		"logs": {
+			"enabled": true,
+			"head_sampling_rate": 1,
+			"invocation_logs": true,
+			"persist": true
+		},
+		"traces": {
+			"enabled": true,
+			"head_sampling_rate": 1,
+			"persist": true
+		},
+		"issues": {
+			"enabled": true
+		}
+	}
 
 	// Deliberately no "route", "routes", "account_id" or "vars": routes and
 	// variables are managed per account in the dashboard, so the same
