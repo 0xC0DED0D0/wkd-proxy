@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.3.2] - 2026-12-23
+
+### Fixed
+
+- WKD responses now send only `Content-Type` when Proton sent one,
+  `Access-Control-Allow-Origin: *`, `Cache-Control`, and `Retry-After`
+  when Proton sent it. Previously the Worker forwarded every Proton
+  response header, including `Strict-Transport-Security`,
+  `Content-Security-Policy`, `Expect-CT`,
+  `Public-Key-Pins-Report-Only`, `Referrer-Policy`, `X-PM-Date`,
+  `Access`, `Content-Disposition` and other Proton headers. Proton also
+  sends `Set-Cookie` to the Worker. Those cookies were not observed in
+  responses from deployed copies.
+
+### Changed
+
+- The README now says that internationalized domains must be entered in
+  `DOMAINS` in Punycode (`xn--`) form.
+
+### Notes
+
+- No action is needed when upgrading.
+
 ## [1.3.1] - 2026-12-23
 
 ### Changed

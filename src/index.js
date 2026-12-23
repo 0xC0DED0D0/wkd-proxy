@@ -83,21 +83,30 @@ export default {
 			logWkd(env, rest, url.search, domain, out.status);
 			return out;
 		}
-		const out = new Response(resp.body, resp);
-		out.headers.set("Access-Control-Allow-Origin", "*");
-		if (resp.status >= 200 && resp.status < 300) {
-			out.headers.set("Cache-Control", "public, max-age=3600");
-			out.headers.delete("Expires");
-			out.headers.delete("Pragma");
-		} else if (resp.status === 404) {
-			out.headers.set("Cache-Control", "public, max-age=300");
-			out.headers.delete("Expires");
-			out.headers.delete("Pragma");
-		}
+		const out = wkdResponse(resp);
 		logWkd(env, rest, url.search, domain, out.status);
 		return out;
 	},
 };
+
+// Allowlist only. Never copy the upstream Headers object.
+function wkdResponse(resp) {
+	const headers = new Headers();
+	const type = resp.headers.get("Content-Type");
+	if (type) headers.set("Content-Type", type);
+	headers.set("Access-Control-Allow-Origin", "*");
+	if (resp.status >= 200 && resp.status < 300) {
+		headers.set("Cache-Control", "public, max-age=3600");
+	} else if (resp.status === 404) {
+		headers.set("Cache-Control", "public, max-age=300");
+	} else {
+		const cache = resp.headers.get("Cache-Control");
+		if (cache) headers.set("Cache-Control", cache);
+	}
+	const retry = resp.headers.get("Retry-After");
+	if (retry) headers.set("Retry-After", retry);
+	return new Response(resp.body, { status: resp.status, headers });
+}
 
 function notFound() {
 	return new Response("Not found", { status: 404, headers: CORS });
