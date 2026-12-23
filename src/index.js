@@ -135,7 +135,19 @@ function lookupsOn(env) {
 function logLookup(env, fields) {
 	if (!lookupsOn(env)) return;
 	try {
-		console.log({ event: "lookup", ...fields });
+		const kind = fields.route === "asc" ? "ASC" : "WKD";
+		const who = fields.address ?? `hash ${fields.hash} at ${fields.domain}`;
+		const line = {
+			level: "info",
+			message: `${kind} lookup ${who}: ${fields.status}`,
+			event: "lookup",
+			route: fields.route,
+		};
+		if (fields.address) line.address = fields.address;
+		else line.hash = fields.hash;
+		line.domain = fields.domain;
+		line.status = fields.status;
+		console.info(line);
 	} catch {
 		// A log failure must not change the response.
 	}

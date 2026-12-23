@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.3.0] - 2026-12-23
+
+### Added
+
+- Lookup lines now include `level` (`info`) and a short `message`, so they
+  can be filtered in Workers Logs.
+
+### Changed
+
+- Lookup lines are written with `console.info` instead of `console.log`.
+  Responses are unchanged.
+
+### Fixed
+
+- The README now separates what the Worker writes from the request method,
+  URL, path and Ray ID that Cloudflare adds to a stored console line.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added
