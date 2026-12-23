@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.1.2] - 2026-12-23
+
+### Changed
+
+- On the WKD paths, only the first `l` parameter is forwarded, copied as
+  received. Other query parameters are dropped. `policy` is requested with
+  no query string. The path is lowercased before the upstream URL is built.
+- On `.asc`, only an upstream 404 or an empty 200 returns "Key not found".
+  Every other non-2xx status returns 502. A 200 whose body is not an
+  OpenPGP public key also returns 502.
+- Both upstream fetches time out after 10 seconds.
+- Successful WKD answers are sent with `Cache-Control: public, max-age=3600`.
+  WKD 404 answers are sent with `Cache-Control: public, max-age=300`.
+
+### Added
+
+- Each 502 that the Worker creates writes one log line with a short reason
+  and, when present, the upstream status. Console messages never include
+  the request URL, the upstream URL, the local part, `l` or the hash.
+
 ## [1.1.1] - 2026-12-23
 
 ### Changed

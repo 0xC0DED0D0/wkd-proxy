@@ -19,8 +19,7 @@ so the keys Proton already has become discoverable under your own domain.
 ## How it works
 
 The Worker answers three kinds of requests. It forwards them to
-`https://api.protonmail.ch/.well-known/openpgpkey/<domain>/...` and keeps the
-query string.
+`https://api.protonmail.ch/.well-known/openpgpkey/<domain>/...`.
 
 | Method | URL the client asks for |
 | --- | --- |
@@ -37,6 +36,12 @@ query string.
 - The `policy` file is proxied for both methods as well:
   `/.well-known/openpgpkey/policy` (direct) and
   `/.well-known/openpgpkey/example.com/policy` (advanced).
+- On `hu/<hash>` the Worker lowercases the path and forwards only the first
+  `l` parameter, copied as received. A literal `+` stays a plus. Every
+  other query parameter is dropped, so extra parameters do not create extra
+  cache entries. The `policy` file is requested with no query string. If
+  `l` is missing, Proton is asked with no query string and its answer
+  (usually 400) is passed through.
 - The `.asc` URL is a convenience for people. The Worker percent-decodes
   the path segment once as UTF-8, computes the hash, fetches the binary
   key from Proton with `l` set to the local part as written after decoding
@@ -47,14 +52,29 @@ query string.
   internationalized email addresses (SMTPUTF8, RFC 6531 and RFC 6532), but
   there is no known support for such addresses at Proton as of 2026-12-23,
   so they are not accepted here until there is. `+` is a literal plus; `/`
-  must be written as `%2F`. If Proton answers with a missing key or an
-  empty body, it returns 404. Upstream failures (a thrown fetch, a failed
-  body read, HTTP 429, or status 500 and above) return 502.
+  must be written as `%2F`.
+- On the WKD paths, a thrown fetch or an upstream status of 500 or higher
+  returns 502. Every other upstream status, including 400, 401, 403, 404
+  and 429, is passed through. The body is streamed as Proton sent it.
+- On `.asc`, only an upstream 404, or an empty 200, means "Key not found"
+  (404). Every other non-2xx status, including 400, 401, 403, 422, 429 and
+  5xx, returns 502. After a non-empty 200, the Worker also returns 502
+  unless the first byte is an OpenPGP public-key packet header (tag 6).
+- Both upstream fetches time out after 10 seconds. A timeout returns 502
+  when it happens before the Worker has started the client response. On
+  the WKD paths the same timeout can also cut off a body that is already
+  streaming; that cannot be turned into a 502.
 - Every answer gets `Access-Control-Allow-Origin: *`, so web-based clients
   can fetch keys, including Worker-created 404, 405 and 502 responses.
-  Successful upstream answers are cached at Cloudflare's edge for one hour,
-  missing keys (404) for five minutes, and 429 or 5xx responses are not
-  cached. Other upstream status codes on the WKD paths are passed through.
+- Successful WKD and `.asc` answers are cached at Cloudflare's edge for one
+  hour and sent with `Cache-Control: public, max-age=3600`. Missing keys
+  (404) are cached at the edge for five minutes. On the WKD paths a 404 is
+  also sent with `Cache-Control: public, max-age=300`. 429 and 5xx
+  responses are not cached. Other passed-through WKD statuses keep
+  Proton's `Cache-Control`. After a key change, the edge cache plus the
+  browser cache can keep the old key for up to about two hours. A newly
+  added address can keep showing 404 for up to about ten minutes on the
+  WKD paths.
 - Only `GET` and `HEAD` are allowed. Other methods, including `OPTIONS`,
   get 405 with `Allow: GET, HEAD`. Any other path, or a domain that is not
   listed in `DOMAINS`, gets 404.
@@ -65,7 +85,7 @@ The Worker only serves the domains listed in the `DOMAINS` environment
 variable, separated by commas. Case and spaces do not matter.
 
 ```text
-DOMAINS = example.com, example.net
+DOMAINS = example.com, example.co.uk
 ```
 
 The value is deliberately not in `wrangler.jsonc`. Set it in the dashboard
@@ -159,6 +179,16 @@ or the local part itself on `.asc` URLs. Change the rest of the
 `observability` block if you want less logging; settings changed only in the
 dashboard are replaced at the next deploy.
 
+Each 502 that the Worker creates writes one `console.error` line with a
+short reason and, when there is one, the upstream status code. The reasons
+are a failed fetch, a timeout, a failed body read, an unexpected upstream
+status, and a response that is not a public key. Caught errors are logged
+by name and message, with any URL removed from the message. Normal 404
+answers are not logged. These console lines never include the request URL,
+the upstream URL, the local part, `l` or the hash. Do not rely on
+`redact_query_string` for console messages; that setting applies to
+platform request logs, not to text the Worker writes itself.
+
 ## Development
 
 Wrangler 4.177.0 needs Node.js 22.19.0 or later.
@@ -186,9 +216,9 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
 - **A key does not prove that an address exists.** In our tests (December
   2026), Proton answered 200 with a key for made-up addresses too. On one
   domain every made-up address got the same key, belonging to a real address
-  there, as you would expect with a catch-all. On another domain, and on
-  `proton.me` itself, each made-up address got its own key with that address
-  as the user ID. The Worker passes on whatever Proton returns.
+  there, as you would expect with a catch-all. On a second domain, each
+  made-up address got its own key with that address as the user ID. The
+  Worker passes on whatever Proton returns.
 - **`DOMAINS` is required.** If it is empty or missing, every request returns
   404.
 - **Wildcard routes and the apex.** A route such as `*.example.com/*` does not
@@ -200,7 +230,7 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
   `"alice.doe".asc` returns 404. Use the unquoted local part.
 - **`submission-address` is not proxied.** The Worker serves key lookup and
   the `policy` file only.
-- **No upgrade steps from 1.0.2.** Deploy 1.1.0 the same way; routes and
+- **No upgrade steps from 1.1.1.** Deploy 1.1.2 the same way; routes and
   `DOMAINS` stay as they are.
 
 ## License
