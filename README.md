@@ -190,7 +190,7 @@ sets `keep_vars`.
 
 ## Logs and traces
 
-By default the Worker stores no line for an ordinary lookup. Workers Logs
+By default the Worker writes no line for an ordinary lookup. Workers Logs
 stay on so that 502 `console.error` lines and optional lookup lines can be
 kept. Issues stay on. Invocation logs and traces are off, because they
 store the full request path together with the visitor's IP address and
@@ -203,37 +203,55 @@ Each 502 that the Worker creates writes one `console.error` line with a
 short reason and, when there is one, the upstream status code. The reasons
 are a failed fetch, a timeout, a failed body read, an unexpected upstream
 status, and a response that is not a public key. Caught errors are logged
-by name and message, with any URL removed from the message. These 502
-lines never include the request URL, the upstream URL, the local part,
-`l` or the hash.
+by name and message, with any URL removed from the message. The text the
+Worker itself writes on a 502 line has no request URL, upstream URL, local
+part, `l` or hash.
+
+Cloudflare then stores that console line with extra request details. On
+stored 1.2.0 lookup lines, with this repository's settings, the stored
+rows included the request method, the URL and path without the query
+string, and the Ray ID. No IP address, location or User-Agent was seen on
+those lines. A stored 502 line is therefore expected to be able to reveal
+the name in the path of a `/<local-part>.asc` request, or the hash in the
+path of a WKD request, even when `LOG_LOOKUPS` is off. `l` is in the query
+string and is not in the stored URL. That consequence is inferred from the
+lookup lines; a stored 502 line has not been observed.
 
 To record who is being looked up, set the optional variable `LOG_LOOKUPS`
 to `true` in **Settings** > **Variables and Secrets**. That change needs no
 redeploy from this repository, and `keep_vars` keeps the value across later
 deploys. Turning it on records the addresses being looked up, so turn it
 on only when you need it. With it on, each valid `hu/<hash>` or `.asc`
-request for a domain in `DOMAINS` writes exactly one `console.log` line,
+request for a domain in `DOMAINS` writes exactly one `console.info` line,
 for `GET` and `HEAD` alike, including 404, 502 and passed-through statuses.
 Example:
 
 ```json
-{"event":"lookup","route":"wkd","address":"alice@example.com","domain":"example.com","status":200}
+{"level":"info","message":"WKD lookup alice@example.com: 200","event":"lookup","route":"wkd","address":"alice@example.com","domain":"example.com","status":200}
 ```
 
-The line has `event`, `route` (`wkd` or `asc`), `domain`, `status`, and
-either `address` or `hash`. `address` is `<local-part>@<domain>` as the
-client sent it. On `.asc` that is the decoded local part. On WKD it comes
-from the first `l`, percent-decoded once as UTF-8, with a literal `+` kept
-as plus. If `l` is missing or empty, cannot be decoded, contains control
-characters, or is longer than 64 UTF-8 bytes, the line has `hash` instead.
-`address` is not checked against the hash. The line never includes the IP
-address, location, User-Agent, other headers, the request URL or the
-upstream URL. Policy requests, 405 answers, unknown paths, unlisted
-domains and invalid `.asc` paths are not logged this way. Cloudflare's
-Issues docs say an occurrence includes invocation and request details. The
-Workers Logs docs do not settle whether a stored `console.log` line itself
-includes the request URL, so Cloudflare may attach its own request
-metadata.
+The object has `level` (always `info`), `message`, `event`, `route`
+(`wkd` or `asc`), `domain`, `status`, and either `address` or `hash`.
+`message` is a short line such as `WKD lookup alice@example.com: 200`,
+`ASC lookup alice@example.com: 200`, or, with no usable address,
+`WKD lookup hash iy9q119eutrkn8s1mk4r39qejnbu3n5q at example.com: 404`.
+`address` is `<local-part>@<domain>` as the client sent it. On `.asc` that
+is the decoded local part. On WKD it comes from the first `l`,
+percent-decoded once as UTF-8, with a literal `+` kept as plus. If `l` is
+missing or empty, cannot be decoded, contains control characters, or is
+longer than 64 UTF-8 bytes, the line has `hash` instead. `address` is not
+checked against the hash. The object the Worker logs does not include the
+IP address, location, User-Agent, other headers, the request URL or the
+upstream URL. Cloudflare still adds the request method, the URL and path
+without the query string, and the Ray ID to the stored line. Policy
+requests, 405 answers, unknown paths, unlisted domains and invalid `.asc`
+paths are not logged this way. Cloudflare's Issues docs say an occurrence
+includes invocation and request details.
+
+In the dashboard Query Builder you can filter lookup lines with
+`$metadata.level` equals `info`, `$metadata.message` includes
+`alice@example.com`, or the fields `event`, `route`, `address`, `domain`
+and `status`.
 
 Invocation logs and traces can be turned on temporarily in the dashboard
 for deeper debugging. They do store IP addresses and paths. The next

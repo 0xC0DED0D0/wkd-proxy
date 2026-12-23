@@ -16,27 +16,32 @@ let calls;
 let upstream;
 let logs;
 let outs;
+let printed;
 const realFetch = globalThis.fetch;
 const realError = console.error;
 const realLog = console.log;
+const realInfo = console.info;
 
 beforeEach(() => {
 	calls = [];
 	logs = [];
 	outs = [];
+	printed = [];
 	upstream = () => new Response(KEY, { status: 200, headers: { "Content-Type": "application/octet-stream" } });
 	globalThis.fetch = async (input, init = {}) => {
 		calls.push({ url: String(input), init });
 		return upstream(String(input), init);
 	};
 	console.error = (...args) => { logs.push(args); };
-	console.log = (...args) => { outs.push(args); };
+	console.info = (...args) => { outs.push(args); };
+	console.log = (...args) => { printed.push(args); };
 });
 
 afterEach(() => {
 	globalThis.fetch = realFetch;
 	console.error = realError;
 	console.log = realLog;
+	console.info = realInfo;
 });
 
 function req(url, method = "GET", headers) {
@@ -727,11 +732,29 @@ const LOG_ENV = { ...ENV, LOG_LOOKUPS: "true" };
 const WKD = `https://example.org/.well-known/openpgpkey/hu/${HASH}`;
 
 function lookupLines() {
+	assert.equal(printed.length, 0, "lookup lines must use console.info, not console.log");
 	return outs.map((args) => {
 		assert.equal(args.length, 1);
 		assert.equal(typeof args[0], "object");
+		assert.equal(args[0].level, "info");
 		return args[0];
 	});
+}
+
+function lookupObject(fields) {
+	const kind = fields.route === "asc" ? "ASC" : "WKD";
+	const who = fields.address ?? `hash ${fields.hash} at ${fields.domain}`;
+	const line = {
+		level: "info",
+		message: `${kind} lookup ${who}: ${fields.status}`,
+		event: "lookup",
+		route: fields.route,
+	};
+	if (fields.address) line.address = fields.address;
+	else line.hash = fields.hash;
+	line.domain = fields.domain;
+	line.status = fields.status;
+	return line;
 }
 
 function outText() {
@@ -758,21 +781,25 @@ test("LOG_LOOKUPS is off by default and only true turns it on", async () => {
 		{ ...ENV, LOG_LOOKUPS: "yes" },
 	]) {
 		outs = [];
+		printed = [];
 		const res = await worker.fetch(req(url), env);
 		assert.equal(res.status, 200);
 		assert.equal(outs.length, 0, JSON.stringify(env));
+		assert.equal(printed.length, 0, JSON.stringify(env));
 	}
 	for (const value of ["true", " TRUE ", "True"]) {
 		outs = [];
 		const res = await worker.fetch(req(url), { ...ENV, LOG_LOOKUPS: value });
 		assert.equal(res.status, 200);
-		assert.deepEqual(lookupLines(), [{
-			event: "lookup",
+		assert.deepEqual(lookupLines(), [lookupObject({
 			route: "wkd",
 			address: "Joe.Doe@example.org",
 			domain: "example.org",
 			status: 200,
-		}]);
+		})]);
+		assert.deepEqual(Object.keys(lookupLines()[0]), [
+			"level", "message", "event", "route", "address", "domain", "status",
+		]);
 	}
 });
 
@@ -796,17 +823,15 @@ test("WKD lookup logs address or hash from the first l", async () => {
 		assert.equal(res.status, 200, c.search);
 		const line = lookupLines()[0];
 		assert.equal(lookupLines().length, 1, c.search);
-		assert.equal(line.event, "lookup");
-		assert.equal(line.route, "wkd");
-		assert.equal(line.domain, "example.org");
-		assert.equal(line.status, 200);
-		if (c.address) {
-			assert.equal(line.address, c.address, c.search);
-			assert.equal("hash" in line, false, c.search);
-		} else {
-			assert.equal(line.hash, c.hash, c.search);
-			assert.equal("address" in line, false, c.search);
-		}
+		assert.deepEqual(line, lookupObject({
+			route: "wkd",
+			domain: "example.org",
+			status: 200,
+			...(c.address ? { address: c.address } : { hash: c.hash }),
+		}), c.search);
+		assert.deepEqual(Object.keys(line), c.address
+			? ["level", "message", "event", "route", "address", "domain", "status"]
+			: ["level", "message", "event", "route", "hash", "domain", "status"], c.search);
 		const l = c.search.match(/[?&](l=[^&]*)/)?.[1];
 		const expected = `https://api.protonmail.ch/.well-known/openpgpkey/example.org/hu/${HASH}${l ? `?${l}` : ""}`;
 		assert.equal(calls[0].url, expected, c.search);
@@ -816,13 +841,12 @@ test("WKD lookup logs address or hash from the first l", async () => {
 test(".asc lookup logs the decoded local part", async () => {
 	const res = await worker.fetch(req("https://openpgpkey.example.org/Joe.Doe.asc"), LOG_ENV);
 	assert.equal(res.status, 200);
-	assert.deepEqual(lookupLines(), [{
-		event: "lookup",
+	assert.deepEqual(lookupLines(), [lookupObject({
 		route: "asc",
 		address: "Joe.Doe@example.org",
 		domain: "example.org",
 		status: 200,
-	}]);
+	})]);
 });
 
 test("lookup logs statuses 200, 404, 400, 429 and 502, including HEAD", async () => {
@@ -831,31 +855,61 @@ test("lookup logs statuses 200, 404, 400, 429 and 502, including HEAD", async ()
 		upstream = () => new Response(status === 200 ? KEY : "upstream", { status });
 		const res = await worker.fetch(req(`${WKD}?l=Joe.Doe`), LOG_ENV);
 		assert.equal(res.status, status);
-		assert.equal(lookupLines().length, 1);
-		assert.equal(lookupLines()[0].status, status);
+		assert.deepEqual(lookupLines(), [lookupObject({
+			route: "wkd",
+			address: "Joe.Doe@example.org",
+			domain: "example.org",
+			status,
+		})]);
 	}
 	outs = [];
 	logs = [];
+	printed = [];
 	upstream = () => new Response("error", { status: 500 });
 	assertBadGateway(await worker.fetch(req(`${WKD}?l=Joe.Doe`), LOG_ENV));
 	assert.equal(logs.length, 1);
-	assert.equal(lookupLines().length, 1);
-	assert.equal(lookupLines()[0].status, 502);
+	assert.deepEqual(lookupLines(), [lookupObject({
+		route: "wkd",
+		address: "Joe.Doe@example.org",
+		domain: "example.org",
+		status: 502,
+	})]);
 	assertNoSecrets(logText());
 
 	outs = [];
-	upstream = () => new Response(KEY, { status: 200 });
-	let res = await worker.fetch(req(`${WKD}?l=Joe.Doe`, "HEAD"), LOG_ENV);
-	assert.equal(res.status, 200);
-	assert.equal(lookupLines().length, 1);
-	assert.equal(lookupLines()[0].route, "wkd");
+	printed = [];
+	upstream = () => new Response("not found", { status: 404 });
+	let res = await worker.fetch(req(`${WKD}`), LOG_ENV);
+	assert.equal(res.status, 404);
+	assert.deepEqual(lookupLines(), [lookupObject({
+		route: "wkd",
+		hash: HASH,
+		domain: "example.org",
+		status: 404,
+	})]);
 
 	outs = [];
+	printed = [];
+	upstream = () => new Response(KEY, { status: 200 });
+	res = await worker.fetch(req(`${WKD}?l=Joe.Doe`, "HEAD"), LOG_ENV);
+	assert.equal(res.status, 200);
+	assert.deepEqual(lookupLines(), [lookupObject({
+		route: "wkd",
+		address: "Joe.Doe@example.org",
+		domain: "example.org",
+		status: 200,
+	})]);
+
+	outs = [];
+	printed = [];
 	res = await worker.fetch(req("https://openpgpkey.example.org/joe.asc", "HEAD"), LOG_ENV);
 	assert.equal(res.status, 200);
-	assert.equal(lookupLines().length, 1);
-	assert.equal(lookupLines()[0].route, "asc");
-	assert.equal(lookupLines()[0].address, "joe@example.org");
+	assert.deepEqual(lookupLines(), [lookupObject({
+		route: "asc",
+		address: "joe@example.org",
+		domain: "example.org",
+		status: 200,
+	})]);
 });
 
 test("policy, 405, unlisted domains and invalid paths write no lookup line", async () => {
