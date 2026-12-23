@@ -3,6 +3,13 @@
 A small Cloudflare Worker that publishes the OpenPGP keys of your Proton Mail
 addresses on your own domain through the Web Key Directory (WKD).
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/0xC0DED0D0/wkd-proxy)
+
+The button copies this repository to your own GitHub or GitLab account and
+deploys the Worker to your Cloudflare account with Workers Builds. It does
+not set `DOMAINS`, DNS or routes, so continue with step 2 under
+[Setup](#setup).
+
 ## What WKD is, and why this proxy exists
 
 [Web Key Directory](https://datatracker.ietf.org/doc/draft-koch-openpgp-webkey-service/)
@@ -99,8 +106,9 @@ deployed to several Cloudflare accounts, each with its own domains.
 You need a Cloudflare account with your domain as an active zone, and the
 addresses on that domain hosted at Proton Mail.
 
-1. **Deploy the Worker.** Either connect this repository to a new Worker with
-   Workers Builds (see below), or clone it and run:
+1. **Deploy the Worker.** Use the Deploy to Cloudflare button at the top of
+   this README, connect this repository to a new Worker with Workers Builds
+   (see below), or clone it and run:
 
    ```sh
    npm ci
@@ -108,6 +116,7 @@ addresses on that domain hosted at Proton Mail.
    ```
 
    The Worker must be called `wkd-proxy`, the `name` in `wrangler.jsonc`.
+   On the button's setup page, keep the name `wkd-proxy`.
    `workers.dev` and preview URLs stay off; the Worker is only reachable
    through the routes you add.
 
@@ -230,8 +239,6 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
   `"alice.doe".asc` returns 404. Use the unquoted local part.
 - **`submission-address` is not proxied.** The Worker serves key lookup and
   the `policy` file only.
-- **No upgrade steps from 1.1.2.** Deploy 1.1.3 the same way; routes and
-  `DOMAINS` stay as they are.
 
 ## Acknowledgements
 

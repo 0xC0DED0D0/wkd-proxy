@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.1.4] - 2026-12-23
+
+### Added
+
+- Deploy to Cloudflare button in the README. Behaviour is unchanged.
+
+### Removed
+
+- The outdated upgrade note in the README.
+
 ## [1.1.3] - 2026-12-23
 
 ### Added
