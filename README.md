@@ -28,26 +28,32 @@ query string.
 | Direct | `https://example.com/.well-known/openpgpkey/hu/<hash>?l=<local-part>` |
 | Armored key (extra) | `https://openpgpkey.example.com/<local-part>.asc` |
 
-- `<hash>` is the WKD hash: the local part (the bit before `@`) in lower
-  case, hashed with SHA-1 and encoded with z-base-32. It is always 32
-  characters. For `Joe.Doe@Example.ORG` it is
+- `<hash>` is the WKD hash: ASCII `A-Z` in the local part (the bit before
+  `@`) are mapped to lower case, non-ASCII characters are left unchanged,
+  then the UTF-8 bytes are hashed with SHA-1 and encoded with z-base-32.
+  It is always 32 characters. For `Joe.Doe@Example.ORG` it is
   `iy9q119eutrkn8s1mk4r39qejnbu3n5q`.
 - Clients try the advanced method first and fall back to the direct method.
 - The `policy` file is proxied for both methods as well:
   `/.well-known/openpgpkey/policy` (direct) and
   `/.well-known/openpgpkey/example.com/policy` (advanced).
-- The `.asc` URL is a convenience for people. The Worker computes the hash
-  from the lowercased local part, fetches the binary key from Proton with `l`
-  set to the local part as written in the URL (percent-encoded), and returns
-  it as an ASCII-armored block (with a CRC-24 checksum line, so older GnuPG
-  versions accept it). If Proton answers with an error or an empty body, it
-  returns 404.
-- Every proxied answer gets `Access-Control-Allow-Origin: *`, so web-based
-  clients can fetch keys. Upstream status codes are passed through, and answers
-  are cached at Cloudflare's edge for one hour.
-- Only `GET` and `HEAD` are allowed. Other methods get 405 with
-  `Allow: GET, HEAD`. Any other path, or a domain that is not listed in
-  `DOMAINS`, gets 404.
+- The `.asc` URL is a convenience for people. The Worker percent-decodes
+  the path segment once as UTF-8, computes the hash, fetches the binary
+  key from Proton with `l` set to the local part as written after decoding
+  (percent-encoded), and returns it as an ASCII-armored block (with a
+  CRC-24 checksum line, so older GnuPG versions accept it). Accepted local
+  parts are RFC 5322 `atext` plus `.`, and non-ASCII characters. `+` is a
+  literal plus; `/` must be written as `%2F`. If Proton answers with a
+  missing key or an empty body, it returns 404. Upstream failures (a thrown
+  fetch, a failed body read, HTTP 429, or status 500 and above) return 502.
+- Every answer gets `Access-Control-Allow-Origin: *`, so web-based clients
+  can fetch keys, including Worker-created 404, 405 and 502 responses.
+  Successful upstream answers are cached at Cloudflare's edge for one hour,
+  missing keys (404) for five minutes, and 429 or 5xx responses are not
+  cached. Other upstream status codes on the WKD paths are passed through.
+- Only `GET` and `HEAD` are allowed. Other methods, including `OPTIONS`,
+  get 405 with `Allow: GET, HEAD`. Any other path, or a domain that is not
+  listed in `DOMAINS`, gets 404.
 
 ## Configuration: the `DOMAINS` variable
 
@@ -140,12 +146,18 @@ repository, because `wrangler.jsonc` has no routes and sets `keep_vars`.
 ## Logs and traces
 
 `wrangler.jsonc` turns on Workers Logs, traces and Issues for all requests.
-The logs contain request URLs, and here those can include the local part of
-the address that someone looks up. Change the `observability` block if you
-want less logging; settings changed only in the dashboard are replaced at the
-next deploy.
+`observability.redact_query_string` is `true`, so query strings are removed
+from URLs in logs and traces. WKD lookups put the local part in `?l=`, and
+without this setting that value would be stored next to the visitor's IP
+address. To keep query strings in logs, set `redact_query_string` to `false`
+and redeploy. This is not anonymization: the path still holds the WKD hash,
+or the local part itself on `.asc` URLs. Change the rest of the
+`observability` block if you want less logging; settings changed only in the
+dashboard are replaced at the next deploy.
 
 ## Development
+
+Wrangler 4.177.0 needs Node.js 22.19.0 or later.
 
 ```sh
 npm ci          # install the pinned Wrangler
@@ -180,6 +192,12 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
 - **No `X-Content-Type-Options` header.** The Worker does not set it. On
   Cloudflare it can come from the zone's HSTS setting (**SSL/TLS** > **Edge
   Certificates** > HSTS, "No-Sniff" option).
+- **Quoted `.asc` local parts are not supported.** A path such as
+  `"alice.doe".asc` returns 404. Use the unquoted local part.
+- **`submission-address` is not proxied.** The Worker serves key lookup and
+  the `policy` file only.
+- **No upgrade steps from 1.0.2.** Deploy 1.1.0 the same way; routes and
+  `DOMAINS` stay as they are.
 
 ## License
 
