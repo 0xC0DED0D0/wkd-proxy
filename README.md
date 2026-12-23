@@ -37,14 +37,17 @@ query string.
   `/.well-known/openpgpkey/policy` (direct) and
   `/.well-known/openpgpkey/example.com/policy` (advanced).
 - The `.asc` URL is a convenience for people. The Worker computes the hash
-  itself, fetches the binary key from Proton and returns it as an ASCII-armored
-  block (with a CRC-24 checksum line, so older GnuPG versions accept it). If
-  Proton answers with an error, it returns 404.
+  from the lowercased local part, fetches the binary key from Proton with `l`
+  set to the local part as written in the URL (percent-encoded), and returns
+  it as an ASCII-armored block (with a CRC-24 checksum line, so older GnuPG
+  versions accept it). If Proton answers with an error or an empty body, it
+  returns 404.
 - Every proxied answer gets `Access-Control-Allow-Origin: *`, so web-based
   clients can fetch keys. Upstream status codes are passed through, and answers
   are cached at Cloudflare's edge for one hour.
-- Only `GET` and `HEAD` are allowed. Other methods get 405. Any other path,
-  or a domain that is not listed in `DOMAINS`, gets 404.
+- Only `GET` and `HEAD` are allowed. Other methods get 405 with
+  `Allow: GET, HEAD`. Any other path, or a domain that is not listed in
+  `DOMAINS`, gets 404.
 
 ## Configuration: the `DOMAINS` variable
 

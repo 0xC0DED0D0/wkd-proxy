@@ -4,7 +4,7 @@ export default {
 			.split(",").map(d => d.trim().toLowerCase()).filter(Boolean);
 
 		if (request.method !== "GET" && request.method !== "HEAD") {
-			return new Response(null, { status: 405 });
+			return new Response(null, { status: 405, headers: { Allow: "GET, HEAD" } });
 		}
 		const url = new URL(request.url);
 		const host = url.hostname.toLowerCase();
@@ -14,7 +14,7 @@ export default {
 		if (asc && host.startsWith("openpgpkey.")) {
 			const domain = host.slice("openpgpkey.".length);
 			if (!DOMAINS.includes(domain)) return new Response("Not found", { status: 404 });
-			return armoredKey(asc[1].toLowerCase(), domain, request.method);
+			return armoredKey(asc[1], domain, request.method);
 		}
 
 		let domain, rest, m;
@@ -46,9 +46,9 @@ export default {
 };
 
 async function armoredKey(local, domain, method) {
-	// Compute the standard WKD hash: SHA-1 of the local part, z-base-32 encoded
+	// Hash the lowercased local part; send l as written in the URL (WKD draft).
 	const digest = new Uint8Array(
-		await crypto.subtle.digest("SHA-1", new TextEncoder().encode(local))
+		await crypto.subtle.digest("SHA-1", new TextEncoder().encode(local.toLowerCase()))
 	);
 	const upstream = `https://api.protonmail.ch/.well-known/openpgpkey/${domain}/hu/` +
 		`${zbase32(digest)}?l=${encodeURIComponent(local)}`;
@@ -57,7 +57,9 @@ async function armoredKey(local, domain, method) {
 		cf: { cacheTtl: 3600 },
 	});
 	if (!resp.ok) return new Response("Key not found\n", { status: 404 });
-	const text = armor(new Uint8Array(await resp.arrayBuffer()));
+	const bytes = new Uint8Array(await resp.arrayBuffer());
+	if (bytes.length === 0) return new Response("Key not found\n", { status: 404 });
+	const text = armor(bytes);
 	return new Response(method === "HEAD" ? null : text, {
 		headers: {
 			"Content-Type": "text/plain; charset=utf-8",

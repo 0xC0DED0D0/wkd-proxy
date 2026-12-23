@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.0.2] - 2026-12-23
+
+### Fixed
+
+- 405 responses now include `Allow: GET, HEAD`.
+- An empty 200 from Proton on the `.asc` route returns 404 "Key not found"
+  instead of 500.
+- On the `.asc` route, the WKD hash is still computed from the lowercased
+  local part, but `l` is sent as written in the URL, percent-encoded.
+
 ## [1.0.1] - 2026-12-23
 
 ### Added
