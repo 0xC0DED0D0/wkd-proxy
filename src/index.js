@@ -5,8 +5,8 @@ const CF_CACHE = {
 	cacheEverything: true,
 	cacheTtlByStatus: { "200-299": 3600, 404: 300, 429: -1, "500-599": -1 },
 };
-// RFC 5322 atext plus ".". Non-ASCII is allowed separately (RFC 6531).
-const ATEXT = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~.]$/;
+// RFC 5322 dot-atom: atext runs separated by single dots.
+const DOT_ATOM = /^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*$/;
 
 export default {
 	async fetch(request, env) {
@@ -89,20 +89,7 @@ function ascLocalPart(pathname) {
 	} catch {
 		return null;
 	}
-	return validLocal(local) ? local : null;
-}
-
-function validLocal(local) {
-	if (!local) return false;
-	for (const ch of local) {
-		const cp = ch.codePointAt(0);
-		if (cp < 128) {
-			if (!ATEXT.test(ch)) return false;
-		} else if (cp <= 0x9F || /\s/u.test(ch) || /\p{C}/u.test(ch)) {
-			return false;
-		}
-	}
-	return true;
+	return DOT_ATOM.test(local) ? local : null;
 }
 
 async function armoredKey(local, domain, method) {
