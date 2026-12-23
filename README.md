@@ -39,7 +39,7 @@ query string.
 - The `.asc` URL is a convenience for people. The Worker computes the hash
   itself, fetches the binary key from Proton and returns it as an ASCII-armored
   block (with a CRC-24 checksum line, so older GnuPG versions accept it). If
-  Proton has no key, it returns 404.
+  Proton answers with an error, it returns 404.
 - Every proxied answer gets `Access-Control-Allow-Origin: *`, so web-based
   clients can fetch keys. Upstream status codes are passed through, and answers
   are cached at Cloudflare's edge for one hour.
@@ -156,9 +156,12 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
 
 - **Proton only.** It only works for addresses on domains hosted at Proton
   Mail; every request is forwarded to `api.protonmail.ch`.
-- **Catch-all addresses.** If the domain has a catch-all address at Proton,
-  lookups for unknown local parts can return the catch-all address's key
-  instead of 404.
+- **A key does not prove that an address exists.** In our tests (December
+  2026), Proton answered 200 with a key for made-up addresses too. On one
+  domain every made-up address got the same key, belonging to a real address
+  there, as you would expect with a catch-all. On another domain, and on
+  `proton.me` itself, each made-up address got its own key with that address
+  as the user ID. The Worker passes on whatever Proton returns.
 - **`DOMAINS` is required.** If it is empty or missing, every request returns
   404.
 - **Wildcard routes and the apex.** A route such as `*.example.com/*` does not
