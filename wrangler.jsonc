@@ -10,25 +10,27 @@
 	"workers_dev": false,
 	"preview_urls": false,
 
-	// Keep the DOMAINS variable that is set in the dashboard. Without this,
-	// every deploy would delete it and all WKD requests would return 404.
+	// Keep dashboard variables such as DOMAINS and the optional LOG_LOOKUPS.
+	// Without this, every deploy would delete them and all WKD requests would
+	// return 404.
 	"keep_vars": true,
 
-	// Logs, traces and Issues. Set here so that every deploy uses the same
-	// settings instead of relying on what is chosen in the dashboard.
+	// Custom console lines and Issues stay on. Invocation logs and traces
+	// store the request path with the visitor IP, so they stay off.
+	// Set here so that every deploy uses the same settings instead of
+	// relying on what is chosen in the dashboard.
 	"observability": {
-		// Drop ?l=<local-part> from logged URLs so it is not stored next to the visitor IP.
+		// Still useful if invocation logs or traces are turned back on:
+		// drop ?l=<local-part> from logged URLs.
 		"redact_query_string": true,
 		"logs": {
 			"enabled": true,
 			"head_sampling_rate": 1,
-			"invocation_logs": true,
+			"invocation_logs": false,
 			"persist": true
 		},
 		"traces": {
-			"enabled": true,
-			"head_sampling_rate": 1,
-			"persist": true
+			"enabled": false
 		},
 		"issues": {
 			"enabled": true

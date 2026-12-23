@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.2.0] - 2026-12-23
+
+### Added
+
+- Optional `LOG_LOOKUPS` variable. When it is `true`, each WKD or `.asc`
+  key lookup writes one structured `console.log` line. It is off unless
+  set. `DOMAINS` is still required.
+
+### Changed
+
+- Per-request invocation logs and traces are now off by default.
+  `observability.logs.invocation_logs` is `false` and
+  `observability.traces.enabled` is `false`. Workers Logs, custom console
+  lines, Issues and `redact_query_string` stay on. To turn invocation logs
+  or traces back on, change those settings in `wrangler.jsonc` and deploy,
+  or turn them on in the dashboard until the next deploy.
+- Response status, headers and body are unchanged from 1.1.4.
+
+### Notes
+
+- No action is needed when upgrading.
+
 ## [1.1.4] - 2026-12-23
 
 ### Added
