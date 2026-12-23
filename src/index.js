@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: 0BSD
+// Inspired by a WKD proxy script shared on r/ProtonMail:
+// https://www.reddit.com/r/ProtonMail/comments/1ieh9ha/
+
 const CORS = { "Access-Control-Allow-Origin": "*" };
 const CF_CACHE = {
 	// cacheTtl implied Cache Everything; cacheTtlByStatus does not.

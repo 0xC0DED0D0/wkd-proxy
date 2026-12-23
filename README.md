@@ -230,9 +230,14 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
   `"alice.doe".asc` returns 404. Use the unquoted local part.
 - **`submission-address` is not proxied.** The Worker serves key lookup and
   the `policy` file only.
-- **No upgrade steps from 1.1.1.** Deploy 1.1.2 the same way; routes and
+- **No upgrade steps from 1.1.2.** Deploy 1.1.3 the same way; routes and
   `DOMAINS` stay as they are.
+
+## Acknowledgements
+
+- The proxy was inspired by a [script shared on r/ProtonMail](https://www.reddit.com/r/ProtonMail/comments/1ieh9ha/).
+- The `DOMAINS` variable was inspired by the README of [MNPPI/wkd-proxy-worker](https://github.com/MNPPI/wkd-proxy-worker).
 
 ## License
 
-[CC0 1.0](LICENSE).
+[0BSD](LICENSE).

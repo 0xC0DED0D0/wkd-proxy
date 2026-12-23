@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.1.3] - 2026-12-23
+
+### Added
+
+- SPDX license identifier in `src/index.js` and acknowledgements in the
+  README. Behaviour is unchanged.
+
+### Changed
+
+- The licence is now 0BSD instead of CC0 1.0. Versions up to and including
+  1.1.2 were released under CC0 1.0.
+
 ## [1.1.2] - 2026-12-23
 
 ### Changed
