@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: CC0-1.0
+// SPDX-License-Identifier: 0BSD
 // Inspired by a WKD proxy script shared on r/ProtonMail:
 // https://www.reddit.com/r/ProtonMail/comments/1ieh9ha/
 

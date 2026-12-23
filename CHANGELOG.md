@@ -13,6 +13,11 @@ from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 - SPDX license identifier in `src/index.js` and acknowledgements in the
   README. Behaviour is unchanged.
 
+### Changed
+
+- The licence is now 0BSD instead of CC0 1.0. Versions up to and including
+  1.1.2 were released under CC0 1.0.
+
 ## [1.1.2] - 2026-12-23
 
 ### Changed

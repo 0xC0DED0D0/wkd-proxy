@@ -240,4 +240,4 @@ curl -i http://localhost:8787/.well-known/openpgpkey/example.com/policy
 
 ## License
 
-[CC0 1.0](LICENSE).
+[0BSD](LICENSE).
