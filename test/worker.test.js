@@ -15,27 +15,32 @@ const BIG_B64_PREFIX = "xiVKb5S53gMoTXKXvOEGK1B1mr/kCS5TeJ3C5wwxVnugxeoPNFl+o8jt
 let calls;
 let upstream;
 let logs;
+let outs;
 const realFetch = globalThis.fetch;
 const realError = console.error;
+const realLog = console.log;
 
 beforeEach(() => {
 	calls = [];
 	logs = [];
+	outs = [];
 	upstream = () => new Response(KEY, { status: 200, headers: { "Content-Type": "application/octet-stream" } });
 	globalThis.fetch = async (input, init = {}) => {
 		calls.push({ url: String(input), init });
 		return upstream(String(input), init);
 	};
 	console.error = (...args) => { logs.push(args); };
+	console.log = (...args) => { outs.push(args); };
 });
 
 afterEach(() => {
 	globalThis.fetch = realFetch;
 	console.error = realError;
+	console.log = realLog;
 });
 
-function req(url, method = "GET") {
-	return new Request(url, { method, redirect: "manual" });
+function req(url, method = "GET", headers) {
+	return new Request(url, { method, headers, redirect: "manual" });
 }
 
 function assertNoRedirect(res) {
@@ -716,4 +721,206 @@ test("HEAD WKD 200 and .asc 502 keep the same cache and CORS headers", async () 
 	assertBadGateway(res);
 	assert.equal(await res.text(), "");
 	assert.equal(logs.length, 1);
+});
+
+const LOG_ENV = { ...ENV, LOG_LOOKUPS: "true" };
+const WKD = `https://example.org/.well-known/openpgpkey/hu/${HASH}`;
+
+function lookupLines() {
+	return outs.map((args) => {
+		assert.equal(args.length, 1);
+		assert.equal(typeof args[0], "object");
+		return args[0];
+	});
+}
+
+function outText() {
+	return [...outs, ...logs].map((args) => args.map((a) => (
+		typeof a === "object" ? JSON.stringify(a) : String(a)
+	)).join(" ")).join("\n");
+}
+
+async function snapshot(res) {
+	return {
+		status: res.status,
+		headers: [...res.headers.entries()],
+		body: Buffer.from(await res.arrayBuffer()),
+	};
+}
+
+test("LOG_LOOKUPS is off by default and only true turns it on", async () => {
+	const url = `${WKD}?l=Joe.Doe`;
+	for (const env of [
+		ENV,
+		{ ...ENV, LOG_LOOKUPS: "false" },
+		{ ...ENV, LOG_LOOKUPS: "1" },
+		{ ...ENV, LOG_LOOKUPS: "" },
+		{ ...ENV, LOG_LOOKUPS: "yes" },
+	]) {
+		outs = [];
+		const res = await worker.fetch(req(url), env);
+		assert.equal(res.status, 200);
+		assert.equal(outs.length, 0, JSON.stringify(env));
+	}
+	for (const value of ["true", " TRUE ", "True"]) {
+		outs = [];
+		const res = await worker.fetch(req(url), { ...ENV, LOG_LOOKUPS: value });
+		assert.equal(res.status, 200);
+		assert.deepEqual(lookupLines(), [{
+			event: "lookup",
+			route: "wkd",
+			address: "Joe.Doe@example.org",
+			domain: "example.org",
+			status: 200,
+		}]);
+	}
+});
+
+test("WKD lookup logs address or hash from the first l", async () => {
+	const cases = [
+		{ search: "?l=Joe.Doe", address: "Joe.Doe@example.org" },
+		{ search: "", hash: HASH },
+		{ search: "?l=", hash: HASH },
+		{ search: "?l=a+b", address: "a+b@example.org" },
+		{ search: "?l=Joe%2EDoe", address: "Joe.Doe@example.org" },
+		{ search: "?l=%ZZ", hash: HASH },
+		{ search: "?l=a%0Db", hash: HASH },
+		{ search: "?l=a%0Ab", hash: HASH },
+		{ search: `?l=${"a".repeat(65)}`, hash: HASH },
+		{ search: "?l=first&l=second", address: "first@example.org" },
+	];
+	for (const c of cases) {
+		outs = [];
+		calls = [];
+		const res = await worker.fetch(req(`${WKD}${c.search}`), LOG_ENV);
+		assert.equal(res.status, 200, c.search);
+		const line = lookupLines()[0];
+		assert.equal(lookupLines().length, 1, c.search);
+		assert.equal(line.event, "lookup");
+		assert.equal(line.route, "wkd");
+		assert.equal(line.domain, "example.org");
+		assert.equal(line.status, 200);
+		if (c.address) {
+			assert.equal(line.address, c.address, c.search);
+			assert.equal("hash" in line, false, c.search);
+		} else {
+			assert.equal(line.hash, c.hash, c.search);
+			assert.equal("address" in line, false, c.search);
+		}
+		const l = c.search.match(/[?&](l=[^&]*)/)?.[1];
+		const expected = `https://api.protonmail.ch/.well-known/openpgpkey/example.org/hu/${HASH}${l ? `?${l}` : ""}`;
+		assert.equal(calls[0].url, expected, c.search);
+	}
+});
+
+test(".asc lookup logs the decoded local part", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/Joe.Doe.asc"), LOG_ENV);
+	assert.equal(res.status, 200);
+	assert.deepEqual(lookupLines(), [{
+		event: "lookup",
+		route: "asc",
+		address: "Joe.Doe@example.org",
+		domain: "example.org",
+		status: 200,
+	}]);
+});
+
+test("lookup logs statuses 200, 404, 400, 429 and 502, including HEAD", async () => {
+	for (const status of [200, 404, 400, 429]) {
+		outs = [];
+		upstream = () => new Response(status === 200 ? KEY : "upstream", { status });
+		const res = await worker.fetch(req(`${WKD}?l=Joe.Doe`), LOG_ENV);
+		assert.equal(res.status, status);
+		assert.equal(lookupLines().length, 1);
+		assert.equal(lookupLines()[0].status, status);
+	}
+	outs = [];
+	logs = [];
+	upstream = () => new Response("error", { status: 500 });
+	assertBadGateway(await worker.fetch(req(`${WKD}?l=Joe.Doe`), LOG_ENV));
+	assert.equal(logs.length, 1);
+	assert.equal(lookupLines().length, 1);
+	assert.equal(lookupLines()[0].status, 502);
+	assertNoSecrets(logText());
+
+	outs = [];
+	upstream = () => new Response(KEY, { status: 200 });
+	let res = await worker.fetch(req(`${WKD}?l=Joe.Doe`, "HEAD"), LOG_ENV);
+	assert.equal(res.status, 200);
+	assert.equal(lookupLines().length, 1);
+	assert.equal(lookupLines()[0].route, "wkd");
+
+	outs = [];
+	res = await worker.fetch(req("https://openpgpkey.example.org/joe.asc", "HEAD"), LOG_ENV);
+	assert.equal(res.status, 200);
+	assert.equal(lookupLines().length, 1);
+	assert.equal(lookupLines()[0].route, "asc");
+	assert.equal(lookupLines()[0].address, "joe@example.org");
+});
+
+test("policy, 405, unlisted domains and invalid paths write no lookup line", async () => {
+	const urls = [
+		["https://example.org/.well-known/openpgpkey/policy", "GET"],
+		["https://example.org/.well-known/openpgpkey/policy", "POST"],
+		[`${WKD}?l=Joe.Doe`, "POST"],
+		["https://other.test/.well-known/openpgpkey/hu/" + HASH + "?l=Joe.Doe", "GET"],
+		["https://openpgpkey.other.test/joe.asc", "GET"],
+		["https://openpgpkey.example.org/not a local.asc", "GET"],
+		["https://example.org/not-a-wkd-path", "GET"],
+	];
+	for (const [url, method] of urls) {
+		outs = [];
+		await worker.fetch(req(url, method), LOG_ENV);
+		assert.equal(outs.length, 0, `${method} ${url}`);
+	}
+});
+
+test("lookup logs never contain IP, User-Agent or request headers", async () => {
+	const headers = {
+		"cf-connecting-ip": "203.0.113.9",
+		"x-real-ip": "198.51.100.7",
+		"user-agent": "LookupProbe/1.0",
+	};
+	await worker.fetch(req(`${WKD}?l=Joe.Doe`, "GET", headers), LOG_ENV);
+	await worker.fetch(req("https://openpgpkey.example.org/joe.asc", "GET", headers), LOG_ENV);
+	upstream = () => new Response("error", { status: 500 });
+	await worker.fetch(req(`${WKD}?l=Joe.Doe`, "GET", headers), LOG_ENV);
+	const text = outText();
+	for (const secret of ["203.0.113.9", "198.51.100.7", "LookupProbe/1.0", "cf-connecting-ip", "x-real-ip", "user-agent"]) {
+		assert.equal(text.includes(secret), false, secret);
+	}
+	assert.equal(text.includes("https://"), false);
+});
+
+test("LOG_LOOKUPS on and off leave responses and upstream URLs unchanged", async () => {
+	const requests = [
+		req(`${WKD}?l=Joe.Doe`),
+		req(`${WKD}?l=a+b&foo=1`),
+		req(`${WKD}`),
+		req("https://openpgpkey.example.org/joe.asc"),
+		req("https://example.org/.well-known/openpgpkey/policy"),
+		req("https://example.org/.well-known/openpgpkey/policy", "POST"),
+		req("https://openpgpkey.example.org/joe.asc", "HEAD"),
+	];
+	for (const status of [200, 404, 400, 429, 500]) {
+		upstream = () => new Response(status === 200 ? KEY : "upstream", {
+			status,
+			headers: { "Cache-Control": "no-store", Expires: "0", Pragma: "no-cache" },
+		});
+		for (const request of requests) {
+			calls = [];
+			outs = [];
+			logs = [];
+			const off = await snapshot(await worker.fetch(request.clone(), ENV));
+			const offCalls = calls.map((c) => c.url);
+			const offLogs = logs.length;
+			calls = [];
+			outs = [];
+			logs = [];
+			const on = await snapshot(await worker.fetch(request.clone(), LOG_ENV));
+			assert.deepEqual(on, off, `${request.method} ${request.url} ${status}`);
+			assert.deepEqual(calls.map((c) => c.url), offCalls);
+			assert.equal(logs.length, offLogs);
+		}
+	}
 });

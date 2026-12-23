@@ -86,20 +86,30 @@ The Worker answers three kinds of requests. It forwards them to
   get 405 with `Allow: GET, HEAD`. Any other path, or a domain that is not
   listed in `DOMAINS`, gets 404.
 
-## Configuration: the `DOMAINS` variable
+## Configuration: `DOMAINS` and optional `LOG_LOOKUPS`
 
 The Worker only serves the domains listed in the `DOMAINS` environment
-variable, separated by commas. Case and spaces do not matter.
+variable, separated by commas. Case and spaces do not matter. `DOMAINS` is
+required.
 
 ```text
 DOMAINS = example.com, example.co.uk
 ```
 
-The value is deliberately not in `wrangler.jsonc`. Set it in the dashboard
-(**Workers & Pages** > your Worker > **Settings** > **Variables and Secrets**).
-`wrangler.jsonc` sets `keep_vars: true`, so deploying from this repository
-keeps the value you set there. This also means the same repository can be
-deployed to several Cloudflare accounts, each with its own domains.
+`LOG_LOOKUPS` is optional. Only the value `true` (spaces trimmed, case
+ignored) turns lookup logging on. Missing, empty or any other value leaves
+it off. See [Logs and traces](#logs-and-traces).
+
+```text
+LOG_LOOKUPS = true
+```
+
+These values are deliberately not in `wrangler.jsonc`. Set them in the
+dashboard (**Workers & Pages** > your Worker > **Settings** > **Variables
+and Secrets**). `wrangler.jsonc` sets `keep_vars: true`, so deploying from
+this repository keeps the values you set there. This also means the same
+repository can be deployed to several Cloudflare accounts, each with its
+own domains.
 
 ## Setup
 
@@ -121,7 +131,8 @@ addresses on that domain hosted at Proton Mail.
    through the routes you add.
 
 2. **Set `DOMAINS`** in **Settings** > **Variables and Secrets**, for example
-   `example.com`.
+   `example.com`. Optionally set `LOG_LOOKUPS` to `true` if you want lookup
+   lines; leave it unset to keep lookup logging off.
 
 3. **Add DNS for the advanced method.** In the zone's **DNS** settings, add a
    proxied (orange cloud) record for `openpgpkey.example.com`. Routes only run
@@ -173,30 +184,69 @@ connect it to this repository without recreating it:
 4. If you do not want builds for other branches and pull requests, turn off
    builds for non-production branches in the same **Builds** settings.
 
-Routes and `DOMAINS` set in the dashboard survive deploys from this
-repository, because `wrangler.jsonc` has no routes and sets `keep_vars`.
+Routes, `DOMAINS` and optional `LOG_LOOKUPS` set in the dashboard survive
+deploys from this repository, because `wrangler.jsonc` has no routes and
+sets `keep_vars`.
 
 ## Logs and traces
 
-`wrangler.jsonc` turns on Workers Logs, traces and Issues for all requests.
-`observability.redact_query_string` is `true`, so query strings are removed
-from URLs in logs and traces. WKD lookups put the local part in `?l=`, and
-without this setting that value would be stored next to the visitor's IP
-address. To keep query strings in logs, set `redact_query_string` to `false`
-and redeploy. This is not anonymization: the path still holds the WKD hash,
-or the local part itself on `.asc` URLs. Change the rest of the
-`observability` block if you want less logging; settings changed only in the
-dashboard are replaced at the next deploy.
+By default the Worker stores no line for an ordinary lookup. Workers Logs
+stay on so that 502 `console.error` lines and optional lookup lines can be
+kept. Issues stay on. Invocation logs and traces are off, because they
+store the full request path together with the visitor's IP address and
+location. `redact_query_string` only removes the query string, so on
+`/<local-part>.asc` the name would still be stored, and on the WKD paths
+the hash would still be stored. Those settings are in `wrangler.jsonc` and
+cannot be controlled by a runtime variable.
 
 Each 502 that the Worker creates writes one `console.error` line with a
 short reason and, when there is one, the upstream status code. The reasons
 are a failed fetch, a timeout, a failed body read, an unexpected upstream
 status, and a response that is not a public key. Caught errors are logged
-by name and message, with any URL removed from the message. Normal 404
-answers are not logged. These console lines never include the request URL,
-the upstream URL, the local part, `l` or the hash. Do not rely on
-`redact_query_string` for console messages; that setting applies to
-platform request logs, not to text the Worker writes itself.
+by name and message, with any URL removed from the message. These 502
+lines never include the request URL, the upstream URL, the local part,
+`l` or the hash.
+
+To record who is being looked up, set the optional variable `LOG_LOOKUPS`
+to `true` in **Settings** > **Variables and Secrets**. That change needs no
+redeploy from this repository, and `keep_vars` keeps the value across later
+deploys. Turning it on records the addresses being looked up, so turn it
+on only when you need it. With it on, each valid `hu/<hash>` or `.asc`
+request for a domain in `DOMAINS` writes exactly one `console.log` line,
+for `GET` and `HEAD` alike, including 404, 502 and passed-through statuses.
+Example:
+
+```json
+{"event":"lookup","route":"wkd","address":"alice@example.com","domain":"example.com","status":200}
+```
+
+The line has `event`, `route` (`wkd` or `asc`), `domain`, `status`, and
+either `address` or `hash`. `address` is `<local-part>@<domain>` as the
+client sent it. On `.asc` that is the decoded local part. On WKD it comes
+from the first `l`, percent-decoded once as UTF-8, with a literal `+` kept
+as plus. If `l` is missing or empty, cannot be decoded, contains control
+characters, or is longer than 64 UTF-8 bytes, the line has `hash` instead.
+`address` is not checked against the hash. The line never includes the IP
+address, location, User-Agent, other headers, the request URL or the
+upstream URL. Policy requests, 405 answers, unknown paths, unlisted
+domains and invalid `.asc` paths are not logged this way. Cloudflare's
+Issues docs say an occurrence includes invocation and request details. The
+Workers Logs docs do not settle whether a stored `console.log` line itself
+includes the request URL, so Cloudflare may attach its own request
+metadata.
+
+Invocation logs and traces can be turned on temporarily in the dashboard
+for deeper debugging. They do store IP addresses and paths. The next
+deploy resets them to the values in `wrangler.jsonc`. To keep them on,
+change `observability.logs.invocation_logs` and
+`observability.traces.enabled` in `wrangler.jsonc` and deploy.
+`redact_query_string` stays `true` so that query strings are still dropped
+if those platform logs are turned back on.
+
+Real-time logs (`wrangler tail` and the dashboard's Live view) are
+separate from stored Workers Logs. Cloudflare's docs show that
+`wrangler tail` output includes the request URL, method, headers and `cf`
+object. Real-time logs do not store Workers Logs.
 
 ## Development
 
@@ -210,8 +260,9 @@ npx wrangler deploy --dry-run   # check that the Worker bundles
 ```
 
 To run locally, pass `DOMAINS` on the command line (or put it in a
-`.dev.vars` file, which is git-ignored). `wrangler dev` rewrites the request
-host to `--local-upstream`, so choose the host you want to test:
+`.dev.vars` file, which is git-ignored). Add `--var LOG_LOOKUPS:true` if
+you want lookup lines. `wrangler dev` rewrites the request host to
+`--local-upstream`, so choose the host you want to test:
 
 ```sh
 npx wrangler dev --var DOMAINS:example.com --local-upstream openpgpkey.example.com

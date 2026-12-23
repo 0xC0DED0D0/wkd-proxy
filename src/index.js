@@ -33,7 +33,14 @@ export default {
 			if (!DOMAINS.includes(domain)) return notFound();
 			const local = ascLocalPart(url.pathname);
 			if (local === null) return notFound();
-			return armoredKey(local, domain, request.method);
+			const res = await armoredKey(local, domain, request.method);
+			logLookup(env, {
+				route: "asc",
+				address: `${local}@${domain}`,
+				domain,
+				status: res.status,
+			});
+			return res;
 		}
 
 		let domain, rest, m;
@@ -67,10 +74,14 @@ export default {
 				signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
 			});
 		} catch (err) {
-			return badGateway(request.method, fetchFailure(err), safeError(err));
+			const out = badGateway(request.method, fetchFailure(err), safeError(err));
+			logWkd(env, rest, url.search, domain, out.status);
+			return out;
 		}
 		if (resp.status >= 500) {
-			return badGateway(request.method, "unexpected upstream status", resp.status);
+			const out = badGateway(request.method, "unexpected upstream status", resp.status);
+			logWkd(env, rest, url.search, domain, out.status);
+			return out;
 		}
 		const out = new Response(resp.body, resp);
 		out.headers.set("Access-Control-Allow-Origin", "*");
@@ -83,6 +94,7 @@ export default {
 			out.headers.delete("Expires");
 			out.headers.delete("Pragma");
 		}
+		logWkd(env, rest, url.search, domain, out.status);
 		return out;
 	},
 };
@@ -114,6 +126,43 @@ function safeError(err) {
 	const name = err?.name ?? "Error";
 	const message = String(err?.message ?? err).replace(/https?:\/\/\S+/gi, "[url]");
 	return `${name}: ${message}`;
+}
+
+function lookupsOn(env) {
+	return String(env.LOG_LOOKUPS ?? "").trim().toLowerCase() === "true";
+}
+
+function logLookup(env, fields) {
+	if (!lookupsOn(env)) return;
+	try {
+		console.log({ event: "lookup", ...fields });
+	} catch {
+		// A log failure must not change the response.
+	}
+}
+
+function logWkd(env, rest, search, domain, status) {
+	if (!rest.startsWith("hu/")) return;
+	const hash = rest.slice(3);
+	const address = wkdAddress(search, domain);
+	logLookup(env, address
+		? { route: "wkd", address, domain, status }
+		: { route: "wkd", hash, domain, status });
+}
+
+// Decode l for the log only. The upstream URL keeps the raw query value.
+function wkdAddress(search, domain) {
+	const raw = search.match(/[?&]l=([^&]*)/)?.[1];
+	if (!raw) return null;
+	let local;
+	try {
+		local = decodeURIComponent(raw);
+	} catch {
+		return null;
+	}
+	if (!local || /[\u0000-\u001F\u007F]/.test(local)) return null;
+	if (new TextEncoder().encode(local).length > 64) return null;
+	return `${local}@${domain}`;
 }
 
 function isPublicKey(bytes) {
