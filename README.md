@@ -91,6 +91,9 @@ Headers, caching and methods:
 
 - Every answer gets `Access-Control-Allow-Origin: *`, so web-based clients
   can fetch keys, including Worker-created 404, 405 and 502 responses.
+- A WKD response has `Content-Type` when Proton sent one,
+  `Access-Control-Allow-Origin: *` and `Cache-Control`. `Retry-After` is
+  kept when Proton sent it. Proton's other headers are not forwarded.
 - Successful WKD and `.asc` answers are cached at Cloudflare's edge for one
   hour and sent with `Cache-Control: public, max-age=3600`.
 - Missing keys (404) are cached at the edge for five minutes. On the WKD
@@ -109,6 +112,9 @@ Headers, caching and methods:
 The Worker only serves the domains listed in the `DOMAINS` environment
 variable, separated by commas. Case and spaces do not matter. `DOMAINS` is
 required.
+
+Internationalized domains must be entered in Punycode (`xn--`) form, for
+example `xn--rksmrgs-5wao1o.se` for `räksmörgås.se`.
 
 ```text
 DOMAINS = example.com, example.co.uk

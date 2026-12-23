@@ -706,8 +706,8 @@ test("WKD Cache-Control is set for 200, policy and 404, and left for other statu
 	res = await worker.fetch(req(`https://example.org/.well-known/openpgpkey/hu/${HASH}?l=Joe.Doe`), ENV);
 	assert.equal(res.status, 429);
 	assert.equal(res.headers.get("Cache-Control"), "no-store");
-	assert.equal(res.headers.get("Expires"), "0");
-	assert.equal(res.headers.get("Pragma"), "no-cache");
+	assert.equal(res.headers.get("Expires"), null);
+	assert.equal(res.headers.get("Pragma"), null);
 });
 
 test("HEAD WKD 200 and .asc 502 keep the same cache and CORS headers", async () => {
@@ -977,4 +977,146 @@ test("LOG_LOOKUPS on and off leave responses and upstream URLs unchanged", async
 			assert.equal(logs.length, offLogs);
 		}
 	}
+});
+
+const LEAK_HEADERS = [
+	["Set-Cookie", "session=one; Path=/"],
+	["Set-Cookie", "tag=two; Path=/"],
+	["Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload"],
+	["Content-Security-Policy", "default-src 'none'"],
+	["Expect-CT", "max-age=0"],
+	["Referrer-Policy", "no-referrer"],
+	["Content-Disposition", "attachment; filename=\"pubkey.pgp\""],
+	["X-Unknown-Test", "leak"],
+];
+
+function leakyUpstream(status, extra = {}) {
+	const headers = new Headers({
+		"Content-Type": status === 404 ? "text/plain; charset=UTF-8" : "application/octet-stream",
+		...extra,
+	});
+	for (const [name, value] of LEAK_HEADERS) headers.append(name, value);
+	return new Response(status === 200 ? KEY : "upstream", { status, headers });
+}
+
+function headerNames(res) {
+	return [...res.headers.keys()].map((name) => name.toLowerCase()).sort();
+}
+
+function assertAllowlist(res, expected) {
+	assert.deepEqual(headerNames(res), [...expected].map((name) => name.toLowerCase()).sort());
+	assert.equal(res.headers.get("Set-Cookie"), null);
+	assert.equal(typeof res.headers.getAll === "function" ? res.headers.getAll("Set-Cookie").length : 0, 0);
+}
+
+const WKD_OK_HEADERS = ["content-type", "access-control-allow-origin", "cache-control"];
+
+test("WKD responses send only the allowlisted headers", async () => {
+	const cases = [
+		["GET", 200, "https://example.org/.well-known/openpgpkey/hu/" + HASH + "?l=Joe.Doe"],
+		["HEAD", 200, "https://example.org/.well-known/openpgpkey/hu/" + HASH + "?l=Joe.Doe"],
+		["GET", 404, "https://example.org/.well-known/openpgpkey/hu/" + HASH + "?l=Joe.Doe"],
+		["HEAD", 404, "https://example.org/.well-known/openpgpkey/hu/" + HASH + "?l=Joe.Doe"],
+		["GET", 200, "https://openpgpkey.example.org/.well-known/openpgpkey/example.org/hu/" + HASH + "?l=Joe.Doe"],
+		["HEAD", 200, "https://openpgpkey.example.org/.well-known/openpgpkey/example.org/hu/" + HASH + "?l=Joe.Doe"],
+		["GET", 404, "https://openpgpkey.example.org/.well-known/openpgpkey/example.org/hu/" + HASH + "?l=Joe.Doe"],
+		["HEAD", 404, "https://openpgpkey.example.org/.well-known/openpgpkey/example.org/hu/" + HASH + "?l=Joe.Doe"],
+		["GET", 200, "https://example.org/.well-known/openpgpkey/policy"],
+		["HEAD", 200, "https://openpgpkey.example.org/.well-known/openpgpkey/example.org/policy"],
+	];
+	for (const [method, status, url] of cases) {
+		upstream = () => leakyUpstream(status);
+		const res = await worker.fetch(req(url, method), ENV);
+		assert.equal(res.status, status, `${method} ${url}`);
+		assertAllowlist(res, WKD_OK_HEADERS);
+		assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+		assert.equal(
+			res.headers.get("Cache-Control"),
+			status === 404 ? "public, max-age=300" : "public, max-age=3600",
+			`${method} ${url}`
+		);
+		assert.equal(
+			res.headers.get("Content-Type"),
+			status === 404 ? "text/plain; charset=UTF-8" : "application/octet-stream"
+		);
+		if (method === "HEAD") assert.equal(res.headers.get("Content-Length"), null, url);
+		if (method === "GET" && status === 200 && url.includes("/hu/")) {
+			assert.deepEqual(new Uint8Array(await res.arrayBuffer()), KEY);
+		}
+	}
+});
+
+test("WKD 429 keeps Retry-After and upstream Cache-Control only", async () => {
+	upstream = () => leakyUpstream(429, {
+		"Cache-Control": "no-store",
+		"Retry-After": "30",
+		Expires: "0",
+		Pragma: "no-cache",
+	});
+	for (const url of [
+		`https://example.org/.well-known/openpgpkey/hu/${HASH}?l=Joe.Doe`,
+		`https://openpgpkey.example.org/.well-known/openpgpkey/example.org/hu/${HASH}?l=Joe.Doe`,
+	]) {
+		const res = await worker.fetch(req(url), ENV);
+		assert.equal(res.status, 429, url);
+		assertAllowlist(res, [
+			"content-type",
+			"access-control-allow-origin",
+			"cache-control",
+			"retry-after",
+		]);
+		assert.equal(res.headers.get("Cache-Control"), "no-store");
+		assert.equal(res.headers.get("Retry-After"), "30");
+	}
+});
+
+test("multi-label domain example.co.uk works on advanced, direct and .asc", async () => {
+	const env = { DOMAINS: "example.co.uk" };
+	let res = await worker.fetch(
+		req(`https://openpgpkey.example.co.uk/.well-known/openpgpkey/example.co.uk/hu/${HASH}?l=Joe.Doe`),
+		env
+	);
+	assert.equal(res.status, 200);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/example.co.uk/hu/${HASH}?l=Joe.Doe`);
+	assert.deepEqual(new Uint8Array(await res.arrayBuffer()), KEY);
+
+	calls = [];
+	res = await worker.fetch(
+		req(`https://example.co.uk/.well-known/openpgpkey/hu/${HASH}?l=Joe.Doe`),
+		env
+	);
+	assert.equal(res.status, 200);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/example.co.uk/hu/${HASH}?l=Joe.Doe`);
+
+	calls = [];
+	res = await worker.fetch(req("https://openpgpkey.example.co.uk/joe.asc"), env);
+	assert.equal(res.status, 200);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/example.co.uk/hu/n4w4kuq9ejc3kmthngg8ccja7y5j8i97?l=joe`);
+	assert.match(await res.text(), /BEGIN PGP PUBLIC KEY BLOCK/);
+});
+
+test("Punycode domain works on advanced, direct and .asc", async () => {
+	const domain = "xn--rksmrgs-5wao1o.se";
+	const env = { DOMAINS: domain };
+	let res = await worker.fetch(
+		req(`https://openpgpkey.${domain}/.well-known/openpgpkey/${domain}/hu/${HASH}?l=Joe.Doe`),
+		env
+	);
+	assert.equal(res.status, 200);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/${domain}/hu/${HASH}?l=Joe.Doe`);
+	assert.deepEqual(new Uint8Array(await res.arrayBuffer()), KEY);
+
+	calls = [];
+	res = await worker.fetch(
+		req(`https://${domain}/.well-known/openpgpkey/hu/${HASH}?l=Joe.Doe`),
+		env
+	);
+	assert.equal(res.status, 200);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/${domain}/hu/${HASH}?l=Joe.Doe`);
+
+	calls = [];
+	res = await worker.fetch(req(`https://openpgpkey.${domain}/joe.asc`), env);
+	assert.equal(res.status, 200);
+	assert.equal(calls[0].url, `https://api.protonmail.ch/.well-known/openpgpkey/${domain}/hu/n4w4kuq9ejc3kmthngg8ccja7y5j8i97?l=joe`);
+	assert.match(await res.text(), /BEGIN PGP PUBLIC KEY BLOCK/);
 });
