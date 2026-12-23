@@ -5,8 +5,9 @@ const CF_CACHE = {
 	cacheEverything: true,
 	cacheTtlByStatus: { "200-299": 3600, 404: 300, 429: -1, "500-599": -1 },
 };
-// RFC 5322 dot-atom: atext runs separated by single dots.
-const DOT_ATOM = /^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+)*$/;
+// RFC 5322/6532 dot-atom: atext or allowed non-ASCII, single dots between runs.
+const ATOM = "[A-Za-z0-9!#$%&'*+\\/=?^_`{|}~-]|[^\\u0000-\\u009F\\s\\p{C}]";
+const DOT_ATOM = new RegExp(`^(?:${ATOM})+(?:\\.(?:${ATOM})+)*$`, "u");
 
 export default {
 	async fetch(request, env) {

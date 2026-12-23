@@ -42,14 +42,18 @@ query string.
   key from Proton with `l` set to the local part as written after decoding
   (percent-encoded), and returns it as an ASCII-armored block (with a
   CRC-24 checksum line, so older GnuPG versions accept it). The `.asc`
-  route accepts ASCII local parts only: RFC 5322 `atext`, with single dots
-  between them. Anything else gets 404. Non-ASCII local parts are valid in
-  internationalized email addresses (SMTPUTF8, RFC 6531 and RFC 6532), but
-  there is no known support for such addresses at Proton as of 2026-12-23,
-  so they are not accepted here until there is. `+` is a literal plus; `/`
-  must be written as `%2F`. If Proton answers with a missing key or an
-  empty body, it returns 404. Upstream failures (a thrown fetch, a failed
-  body read, HTTP 429, or status 500 and above) return 502.
+  route accepts RFC 5322 `atext` and, as allowed by RFC 6532 for
+  internationalized addresses (SMTPUTF8, RFC 6531), non-ASCII characters,
+  with single dots between runs. Anything else gets 404. Accepting
+  non-ASCII is future-proofing: there is no known support by Proton as of
+  2026-12-23. If such a local part is requested, the Worker hashes it and
+  asks Proton like for any other local part, and the answer is whatever
+  Proton returns. That is normally 404, but for a domain where Proton
+  answers for any local part (for example with a catch-all address) it is
+  that key, so a 200 does not prove that the address exists. `+` is a
+  literal plus; `/` must be written as `%2F`. If Proton answers with a
+  missing key or an empty body, it returns 404. Upstream failures (a thrown
+  fetch, a failed body read, HTTP 429, or status 500 and above) return 502.
 - Every answer gets `Access-Control-Allow-Origin: *`, so web-based clients
   can fetch keys, including Worker-created 404, 405 and 502 responses.
   Successful upstream answers are cached at Cloudflare's edge for one hour,
