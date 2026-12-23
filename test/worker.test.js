@@ -367,12 +367,8 @@ test(".asc: unencoded slash, invalid encoding, controls and whitespace return 40
 	assert.equal(calls.length, 0);
 });
 
-test(".asc: non-ASCII, misplaced dots, controls and invalid bytes return 404", async () => {
+test(".asc: misplaced dots, controls and invalid bytes return 404", async () => {
 	for (const path of [
-		"/%C3%A5sa.asc",
-		"/%C3%84.asc",
-		"/%D0%B0.asc",
-		"/%F0%9F%98%80.asc",
 		"/.a.asc",
 		"/a..asc",
 		"/a..b.asc",
@@ -380,6 +376,14 @@ test(".asc: non-ASCII, misplaced dots, controls and invalid bytes return 404", a
 		"/%00a.asc",
 		"/a%20b.asc",
 		"/%FF.asc",
+		"/.%C3%A5.asc",
+		"/%C3%A5..asc",
+		"/%C3%A5..b.asc",
+		"/a%C2%80b.asc",
+		"/a%C2%A0b.asc",
+		"/a%E2%80%8Bb.asc",
+		"/a%E2%80%AEb.asc",
+		"/%ED%A0%80.asc",
 	]) {
 		const res = await worker.fetch(req("https://openpgpkey.example.org" + path), ENV);
 		assert.equal(res.status, 404, path);
@@ -387,6 +391,35 @@ test(".asc: non-ASCII, misplaced dots, controls and invalid bytes return 404", a
 		assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*", path);
 	}
 	assert.equal(calls.length, 0);
+});
+
+test(".asc: non-ASCII local parts are accepted with the WKD hash and l", async () => {
+	const cases = [
+		["/%C3%A5sa.asc", "åsa", "e7ehiap7eo8frgh3ea9jhcnkhjpae4xw"],
+		["/%C3%84.asc", "Ä", "s9fme9jo7eezrmouord47paj9xhd37rm"],
+		["/%D0%B0.asc", "а", "kg4qi1ck9bbfdt8keq9g3q4rjzyqftno"],
+		["/caf%C3%A9.asc", "café", "6o1rkkwsqqeaa5ajsdg7gs3yz48gi36z"],
+		["/Joe.%C3%84.asc", "Joe.Ä", "3tq5rizmzko7f3nuxnm46ua6zb1x185d"],
+		["/%C3%A5sa.b.asc", "åsa.b", "ht651y5deybe4zji7ciu3kbjo6jycy8t"],
+	];
+	for (const [path, local, hash] of cases) {
+		calls = [];
+		const res = await worker.fetch(req("https://openpgpkey.example.org" + path), ENV);
+		assert.equal(res.status, 200, path);
+		assert.equal(calls.length, 1, path);
+		const upstream = new URL(calls[0].url);
+		assert.equal(upstream.pathname, `/.well-known/openpgpkey/example.org/hu/${hash}`, path);
+		assert.equal(upstream.searchParams.get("l"), local, path);
+	}
+});
+
+test(".asc: non-ASCII upper case is left unchanged in the hash", async () => {
+	const res = await worker.fetch(req("https://openpgpkey.example.org/%C3%84.asc"), ENV);
+	assert.equal(res.status, 200);
+	const upstream = new URL(calls[0].url);
+	assert.equal(upstream.pathname, "/.well-known/openpgpkey/example.org/hu/s9fme9jo7eezrmouord47paj9xhd37rm");
+	assert.equal(upstream.searchParams.get("l"), "Ä");
+	assert.equal(upstream.pathname.endsWith("1ax4rm5bwizbuh9i9nd81ypctu46pwe9"), false);
 });
 
 test(".asc: dot-atom, plus, %2F, atext and mixed case are accepted", async () => {

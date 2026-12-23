@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [Unreleased]
+
+### Added
+
+- The `.asc` route again accepts non-ASCII local parts, as allowed by
+  RFC 6532, with single dots between runs. Parked until Proton supports
+  such addresses.
+
 ## [1.1.1] - 2026-12-23
 
 ### Changed
