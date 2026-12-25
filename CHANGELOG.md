@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 from 1.0.0 onwards. Earlier iterations are numbered retroactively as drafts.
 
+## [1.4.1] - 2026-12-25
+
+### Added
+
+- README section `Web Analytics`. It explains when the `openpgpkey` host
+  can appear in Cloudflare Web Analytics and how to turn RUM off for
+  that host with a Configuration Rule.
+
+There are no code changes. No action is needed when upgrading.
+
 ## [1.4.0] - 2026-12-23
 
 ### Added

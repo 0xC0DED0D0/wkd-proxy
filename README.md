@@ -374,6 +374,44 @@ separate. Cloudflare's docs show that `wrangler tail` output includes the
 request URL, method, headers and `cf` object. Real-time logs are not
 stored in Workers Logs.
 
+## Web Analytics
+
+If Cloudflare Web Analytics (also called Real User Monitoring, RUM) uses
+automatic setup on the zone, the `openpgpkey` host can show up in its
+statistics. This is separate from `LOG_LOOKUPS` and Workers Logs.
+
+Lookups by mail clients do not cause this. Cloudflare injects its script
+only into HTML, and a visit counts only if a browser runs that script.
+Keys, `.asc` responses and the Worker's own error messages are not HTML.
+WKD paths pass Proton's `Content-Type` through. Cloudflare's own HTML
+pages on the same host, for example the 403 page from a WAF custom rule,
+can get the script. Those pages are sent without the Worker running, so
+the Worker cannot prevent it in code.
+
+The fix is optional. In the zone, create a Configuration Rule
+(**Rules** > **Configuration Rules**) with the expression below and the
+setting [Disable Real User Monitoring (RUM)](https://developers.cloudflare.com/rules/configuration-rules/settings/):
+
+```text
+starts_with(http.host, "openpgpkey.")
+```
+
+Repeat this in each zone. It does not change key lookups. Do not match
+the apex host as a whole. The direct method runs on `example.com`, the
+same host as the website, so a rule for that host would turn off
+analytics for the website too.
+
+Configuration Rules are available on the Free plan. Web Analytics' own
+rules, which can exclude host names, are not: the limit on Free is 0.
+See [Web Analytics limits](https://developers.cloudflare.com/web-analytics/limits/).
+
+This check is meaningful only if the host returns an HTML page there,
+such as a WAF block page. It should print `0`:
+
+```sh
+curl -s -A "Mozilla/5.0" -H "Accept: text/html" https://openpgpkey.example.com/ | grep -c cloudflareinsights
+```
+
 ## Development
 
 Wrangler 4.177.0 needs Node.js 22.19.0 or later.
